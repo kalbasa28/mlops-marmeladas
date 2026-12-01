@@ -1,0 +1,90 @@
+schema: '2.0'
+stages:
+  prepare:
+    cmd: python src/prepare_data.py
+    deps:
+    - path: data/raw/ai4i2020.csv
+      hash: md5
+      md5: f0adaa9c5e25366c6df1cc2684479871
+      size: 522048
+    - path: src/features.py
+      hash: md5
+      md5: 94a9de1927675fc17400ccdda19d8d5e
+      size: 203
+    - path: src/prepare_data.py
+      hash: md5
+      md5: c10857c7dd7deb15dc36864b48c6fa3d
+      size: 1231
+    params:
+      params.yaml:
+        prepare:
+          test_size: 0.2
+          random_seed: 42
+    outs:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: c7cc60a4278a985da356bc39412dce42
+      size: 59113
+    - path: data/processed/train.csv
+      hash: md5
+      md5: 55fac5eecd12b5846d4c4f208f58ffa7
+      size: 235988
+  train:
+    cmd: python src/train.py
+    deps:
+    - path: data/processed/train.csv
+      hash: md5
+      md5: 55fac5eecd12b5846d4c4f208f58ffa7
+      size: 235988
+    - path: src/metrics.py
+      hash: md5
+      md5: b9dc8960be88ed8835d2b75a5b53177d
+      size: 356
+    - path: src/train.py
+      hash: md5
+      md5: bed4c5233fdbe3ea8d54c62961e410bf
+      size: 3247
+    params:
+      params.yaml:
+        train:
+          n_estimators: 200
+          max_depth: 8
+          class_weight: balanced
+          random_seed: 42
+    outs:
+    - path: models/model.pkl
+      hash: md5
+      md5: ed17e2de80d4f1f2494cfeb34ad7eadf
+      size: 2920457
+    - path: models/run_id.txt
+      hash: md5
+      md5: c56f7c802ed51b20c53dbf25cc8df8e1
+      size: 33
+  evaluate:
+    cmd: python src/evaluate.py
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: c7cc60a4278a985da356bc39412dce42
+      size: 59113
+    - path: models/model.pkl
+      hash: md5
+      md5: ed17e2de80d4f1f2494cfeb34ad7eadf
+      size: 2920457
+    - path: models/run_id.txt
+      hash: md5
+      md5: c56f7c802ed51b20c53dbf25cc8df8e1
+      size: 33
+    - path: src/evaluate.py
+      hash: md5
+      md5: 726957636c55708bd98f6e34ac7f908c
+      size: 995
+    - path: src/metrics.py
+      hash: md5
+      md5: b9dc8960be88ed8835d2b75a5b53177d
+      size: 356
+    outs:
+    - path: metrics.json
+      hash: md5
+      md5: 0e26cc0502fa8986da81fc5fe74c0b63
+      size: 121

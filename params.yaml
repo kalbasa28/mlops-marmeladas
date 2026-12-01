@@ -1,0 +1,11 @@
+prepare:
+  test_size: 0.2
+  random_seed: 42
+train:
+  n_estimators: 200
+  max_depth: 8
+  class_weight: balanced
+  random_seed: 42
+gate:
+  min_recall: 0.70
+  min_precision: 0.30

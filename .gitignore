@@ -218,3 +218,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Project-specific ---
+.DS_Store
+mlruns/
+mlartifacts/
+mlflow.db
+.idea/
+.run/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
