@@ -5,6 +5,8 @@ Repo URL: https://github.com/kalbasa28/mlops-marmeladas
 Documents: [requirements](docs/requirements.md), [U1 report](docs/u1-report.md), [U2 report](docs/u2-report.md),
 [training image](docs/docker-image.md), [inference API](docs/inference-api.md).
 
+On Windows, use the PowerShell versions of the commands in [docs/windows.md](docs/windows.md).
+
 ## How to run it
 
 ## 1. Clone and create the Python environment
@@ -30,8 +32,8 @@ gcloud auth application-default login
 dvc pull data/raw/ai4i2020.csv.dvc
 ```
 
-The bucket `gs://mlops-marmeladas-dvc` is private. Ask the repository owner for read access
-(`roles/storage.objectViewer`) for your Google account, or use option B.
+The bucket `gs://mlops-marmeladas-dvc` is private. Ask the GCP project owner for access for your Google account
+(project members with `roles/editor` can read and write it), or use option B.
 
 **Option B: from UCI** (any machine):
 
@@ -204,8 +206,10 @@ dvc push
   there is no key file. When the login page lists permissions, tick all of them.
 - `dvc remote modify --local` writes your bucket URL to `.dvc/config.local` (gitignored), so the committed
   config keeps pointing at the original bucket.
-- Terraform state (`terraform.tfstate`) is local and gitignored. Keep it: without it Terraform no longer knows
-  it owns the bucket.
+- Terraform state lives in the GCS bucket `mlops-marmeladas-tfstate` (object versioning on), set in the `backend "gcs"`
+  block of `versions.tf`, so every project member shares it. That bucket is not managed by this config. For your own
+  project, create a bucket with `gcloud storage buckets create gs://<name> --uniform-bucket-level-access` and
+  `gcloud storage buckets update gs://<name> --versioning`, put its name in `versions.tf`, then `terraform init`.
 - The bucket has `force_destroy = false`, so `terraform destroy` refuses to delete it while it holds data.
 
 ## 11. Training as a Kubernetes Job
