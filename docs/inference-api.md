@@ -18,7 +18,7 @@ Request body for `/predict` (raw sensor values, `type` is `L`, `M` or `H`; anyth
 
 ## Build, deploy, call
 
-The image is built and pushed to GHCR by CI (`ghcr.io/kalbasa28/mlops_1-api:sha-<commit>`), which also pins its tag in
+The image is built and pushed to GHCR by CI (`ghcr.io/kalbasa28/mlops-marmeladas-api:sha-<commit>`), which also pins its tag in
 `k8s/api.yaml` (README section 13). The measurements below were taken earlier with a locally built `mlops-api:local`
 loaded into kind; the image content is the same.
 

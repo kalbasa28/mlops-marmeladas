@@ -1,6 +1,6 @@
 # Predictive maintenance: MLOps pipeline
 
-Repo URL: https://github.com/kalbasa28/mlops_1
+Repo URL: https://github.com/kalbasa28/mlops-marmeladas
 
 Documents: [requirements](docs/requirements.md), [U1 report](docs/u1-report.md), [U2 report](docs/u2-report.md),
 [training image](docs/docker-image.md), [inference API](docs/inference-api.md).
@@ -10,8 +10,8 @@ Documents: [requirements](docs/requirements.md), [U1 report](docs/u1-report.md),
 ## 1. Clone and create the Python environment
 
 ```bash
-git clone https://github.com/kalbasa28/mlops_1.git
-cd mlops_1
+git clone https://github.com/kalbasa28/mlops-marmeladas.git
+cd mlops-marmeladas
 python3.14 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -148,7 +148,7 @@ The image runs the three stages once and logs the run to the cluster MLflow. It 
 mounted read-only at run time.
 
 ```bash
-IMAGE=$(grep -m1 -o 'ghcr.io/kalbasa28/mlops_1:sha-[0-9a-f]*' k8s/train-job.yaml)   # the tag CI pinned last
+IMAGE=$(grep -m1 -o 'ghcr.io/kalbasa28/mlops-marmeladas:sha-[0-9a-f]*' k8s/train-job.yaml)   # the tag CI pinned last
 docker pull "$IMAGE"
 
 docker run --rm --network kind \
@@ -288,7 +288,7 @@ a new version; point the alias at one:
 python src/promote.py <version>     # e.g. 1 on a fresh cluster; versions are listed in the MLflow UI under Models
 ```
 
-Deploy (2 replicas behind the ClusterIP Service `api`). The image `ghcr.io/kalbasa28/mlops_1-api:sha-<commit>` is built
+Deploy (2 replicas behind the ClusterIP Service `api`). The image `ghcr.io/kalbasa28/mlops-marmeladas-api:sha-<commit>` is built
 by CI, and CI pins its tag in `k8s/api.yaml` (section 13), so `git pull` first:
 
 ```bash
@@ -344,7 +344,7 @@ gcloud iam service-accounts keys create - \
   | gh secret set GCP_DVC_READER_KEY
 ```
 
-The first run creates the GHCR package `mlops_1-api`. It inherits the visibility of the public repository, so the kind node
+The first run creates the GHCR package `mlops-marmeladas-api`. It inherits the visibility of the public repository, so the kind node
 pulls it without credentials (if it is private, make it public in the package settings on GitHub).
 
 **Deploy** after a green run (the bot commit is on `main`):

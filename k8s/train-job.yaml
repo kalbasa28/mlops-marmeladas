@@ -18,7 +18,7 @@ spec:
         fsGroup: 1000
       initContainers:
         - name: pull-data
-          image: ghcr.io/kalbasa28/mlops_1:sha-1e56f760d5aa
+          image: ghcr.io/kalbasa28/mlops-marmeladas:sha-1e56f760d5aa
           command: ["sh", "-c", "dvc pull data/raw/ai4i2020.csv.dvc && cp data/raw/ai4i2020.csv /shared/"]
           env:
             - name: GOOGLE_APPLICATION_CREDENTIALS
@@ -34,7 +34,7 @@ spec:
               readOnly: true
       containers:
         - name: train
-          image: ghcr.io/kalbasa28/mlops_1:sha-1e56f760d5aa
+          image: ghcr.io/kalbasa28/mlops-marmeladas:sha-1e56f760d5aa
           envFrom:
             - configMapRef:
                 name: mlflow-config

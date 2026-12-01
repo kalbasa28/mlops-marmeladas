@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: api
-          image: ghcr.io/kalbasa28/mlops_1-api:sha-1e56f760d5aa
+          image: ghcr.io/kalbasa28/mlops-marmeladas-api:sha-1e56f760d5aa
           ports:
             - containerPort: 8000
           envFrom:

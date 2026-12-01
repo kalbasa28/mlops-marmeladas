@@ -10,7 +10,7 @@ RUN python -m venv /opt/venv \
 
 FROM base AS runtime
 ARG GIT_COMMIT
-LABEL org.opencontainers.image.source="https://github.com/kalbasa28/mlops_1" \
+LABEL org.opencontainers.image.source="https://github.com/kalbasa28/mlops-marmeladas" \
       org.opencontainers.image.revision="${GIT_COMMIT}"
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
