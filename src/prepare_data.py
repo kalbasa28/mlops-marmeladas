@@ -33,8 +33,9 @@ def main() -> None:
     )
 
     os.makedirs(OUT_DIR, exist_ok=True)
-    train.to_csv(f"{OUT_DIR}/train.csv", index=False)
-    test.to_csv(f"{OUT_DIR}/test.csv", index=False)
+    # LF on every OS: the md5 in dvc.lock must not depend on where the stage ran
+    train.to_csv(f"{OUT_DIR}/train.csv", index=False, lineterminator="\n")
+    test.to_csv(f"{OUT_DIR}/test.csv", index=False, lineterminator="\n")
     print(f"Train: {len(train)} rows ({train[TARGET].sum()} failures)")
     print(f"Test:  {len(test)} rows ({test[TARGET].sum()} failures)")
 

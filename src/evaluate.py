@@ -27,7 +27,7 @@ def main() -> None:
     x_test, y_test = test.drop(columns=TARGET), test[TARGET]
 
     metrics = compute_metrics(y_test, model.predict(x_test))
-    with open("metrics.json", "w") as f:
+    with open("metrics.json", "w", newline="\n") as f:
         json.dump(metrics, f, indent=2)
         f.write("\n")
     print(json.dumps(metrics, indent=2))

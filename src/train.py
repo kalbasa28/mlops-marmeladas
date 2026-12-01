@@ -87,7 +87,7 @@ def main() -> None:
 
         os.makedirs("models", exist_ok=True)
         joblib.dump(model, "models/model.pkl")
-        with open("models/run_id.txt", "w") as f:
+        with open("models/run_id.txt", "w", newline="\n") as f:
             f.write(run.info.run_id + "\n")
 
         print(f"run_id={run.info.run_id} {train_metrics}")
