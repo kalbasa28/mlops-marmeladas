@@ -30,7 +30,7 @@ gcloud auth application-default login
 dvc pull data/raw/ai4i2020.csv.dvc
 ```
 
-The bucket `gs://mlops-512019-dvc` is private. Ask the repository owner for read access
+The bucket `gs://mlops-marmeladas-dvc` is private. Ask the repository owner for read access
 (`roles/storage.objectViewer`) for your Google account, or use option B.
 
 **Option B: from UCI** (any machine):
@@ -227,7 +227,7 @@ service account and put it straight into a Secret (the key is never written to a
 
 ```bash
 gcloud iam service-accounts keys create - \
-  --iam-account=dvc-reader@mlops-512019.iam.gserviceaccount.com \
+  --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com \
   | kubectl create secret generic dvc-reader-key -n mlops --from-file=key.json=/dev/stdin
 ```
 
@@ -272,8 +272,8 @@ so such runs are still reproducible. Recreate the ConfigMap from `params.yaml` (
   after creating a new one:
 
 ```bash
-gcloud iam service-accounts keys list --iam-account=dvc-reader@mlops-512019.iam.gserviceaccount.com --managed-by=user
-gcloud iam service-accounts keys delete <old-key-id> --iam-account=dvc-reader@mlops-512019.iam.gserviceaccount.com
+gcloud iam service-accounts keys list --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com --managed-by=user
+gcloud iam service-accounts keys delete <old-key-id> --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com
 ```
 
 ## 12. Inference API
@@ -340,7 +340,7 @@ One-time setup: the `pipeline` job reads the GCS key of the read-only service ac
 
 ```bash
 gcloud iam service-accounts keys create - \
-  --iam-account=dvc-reader@mlops-512019.iam.gserviceaccount.com \
+  --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com \
   | gh secret set GCP_DVC_READER_KEY
 ```
 
