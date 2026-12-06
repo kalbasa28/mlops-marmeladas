@@ -184,7 +184,7 @@ jobs:
         run: |
           docker run -d --name api -v "$PWD/model:/model:ro" -e MODEL_URI=/model -p 8000:8000 mlops-image:ci
           pip install -r requirements-dev.txt
-          API_URL=http://127.0.0.1:8000 pytest -v tests/test_e2e.py || { docker logs api; exit 1; }
+          API_URL=http://127.0.0.1:8000 pytest -v --noconftest tests/test_e2e.py || { docker logs api; exit 1; }
 
       - name: Trivy gate - block publishing on fixable CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
