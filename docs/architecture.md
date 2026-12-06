@@ -63,7 +63,7 @@ flowchart LR
 | Inference API | `src/api.py`, `k8s/api.yaml`, `docker/api.Dockerfile` | FastAPI; loads the champion from the registry at start; `/predict`, `/health`, `/livez`, `/metrics`; keeps no comment text |
 | Autoscaling | `k8s/hpa.yaml`, `k8s/metrics-server/` | 2 to 6 API replicas at 70% of the requested CPU |
 | Monitoring | `k8s/monitoring/` | Prometheus scrapes the API, Grafana shows the dashboard, four alerts go to Alertmanager and link to `docs/runbook.md` |
-| Drift | `src/drift.py`, `simulate_drift.py` | Evidently report of a batch against the training data, logged to MLflow |
+| Drift | `src/drift.py`, `simulate_drift.py` | Evidently report of a batch against the training data, scored by `@champion`, logged to MLflow |
 | Self-healing loop | `src/heal.py` | Drift, retrain, gate, then a stop until a person approves |
 | Security | `k8s/policy/`, the `securityContext` of every workload | Non-root pods, no `:latest` images, only MLflow reaches PostgreSQL, Secrets created by hand and never in Git, Trivy in CI |
 | CI/CD | `.github/workflows/ci-cd.yml` | Lint, tests, retrain and gate, image build, end-to-end test, Trivy, publish, pin of the new tags in `k8s/` |

@@ -3,6 +3,5 @@
 !params.yaml
 !requirements-train.txt
 !data/raw.dvc
-!.dvc/config
 !requirements-api.txt
 !requirements-model.txt

@@ -9,6 +9,7 @@ list prices in USD for `europe-central2` (Warsaw, where the DVC bucket already i
 | What | Value | Where it comes from |
 |------|-------|---------------------|
 | Traffic | 1,000,000 comments a month, about 0.4 requests per second on average | A mid-size news site; an assumption |
+| Data | About 1 KiB in and 1 KiB out per comment with the HTTP headers, so about 1 GiB each way a month | An assumption on the safe side: a comment has about 300 characters |
 | One API replica | answers about 450 requests per second, p95 2.5 ms | `docs/inference-api.md`, local run |
 | API | 2 replicas, each requesting 0.25 vCPU and 0.5 GiB | `k8s/api.yaml`, `k8s/hpa.yaml` |
 | MLflow and PostgreSQL | 0.3 vCPU and 0.75 GiB together, 3 GiB of disk | `k8s/mlflow.yaml`, `k8s/postgres.yaml` |
@@ -17,7 +18,7 @@ list prices in USD for `europe-central2` (Warsaw, where the DVC bucket already i
 | Raw data | 0.39 GiB in Cloud Storage | `data/raw`, 422,061,071 bytes |
 
 The traffic is far below what the minimum of 2 replicas can answer, so the bill is the cost of keeping the system up,
-not the cost of the requests. Ten times the traffic (3.8 requests per second) would cost the same.
+not the cost of the requests. Ten times the traffic (3.8 requests per second) would add only 1.26 USD, for the data.
 
 ## Unit prices
 
@@ -31,22 +32,29 @@ not the cost of the requests. Ten times the traffic (3.8 requests per second) wo
 | GKE Autopilot | $0.0573 per vCPU per hour and $0.0063421 per GiB per hour of pod requests; Spot pods $0.0172 and $0.0019026 |
 | Compute Engine `e2-standard-4` (4 vCPU, 16 GiB) | $0.16216752 per hour, $118.38 per month |
 | Balanced persistent disk | $0.13 per GiB per month |
+| Load balancer, one regional forwarding rule (what a `LoadBalancer` Service makes) | $0.025 per hour for each of the first 5 rules; data processed $0.01 per GiB in and out; its external IP address costs nothing |
+| External IPv4 address on a VM | $0.005 per hour |
+| Internet data transfer out, Premium Tier, to Europe | $0.12 per GiB for the first 1,024 GiB a month |
 | NVIDIA T4 on a VM | $0.41 per hour |
 
 Sources: `cloud.google.com/storage/pricing`, `cloud.google.com/artifact-registry/pricing`,
 `cloud.google.com/run/pricing` (Warsaw is a Tier 2 region), `cloud.google.com/kubernetes-engine/pricing`,
 `cloud.google.com/products/compute/pricing/general-purpose`, `cloud.google.com/compute/disks-image-pricing`,
-`cloud.google.com/products/compute/gpus-pricing`.
+`cloud.google.com/products/compute/gpus-pricing`, `cloud.google.com/load-balancing/pricing`,
+`cloud.google.com/vpc/network-pricing`.
 
 ## Monthly estimate
 
 | Option | What runs there | USD per month | USD per 1,000 comments |
 |--------|-----------------|---------------|------------------------|
 | Today: local kind cluster and a Cloud Storage bucket | Only the DVC remote; images are on GHCR, free for a public repository | 0.01 | 0 |
-| Cloud Run, scaled to zero | Only the API, 1 vCPU and 1 GiB per instance | 0 inside the free tier, 4.11 without it | 0.004 |
-| Cloud Run, one warm instance | Only the API | 18.40 idle, plus up to 4.11 for the requests | 0.02 |
-| GKE Autopilot | Everything, with the manifests of this repository | 93.04 | 0.09 |
-| One `e2-standard-4` VM with kind | Everything, with the manifests of this repository | 124.88 with a 50 GiB disk | 0.12 |
+| Cloud Run, scaled to zero | Only the API, 1 vCPU and 1 GiB per instance | 0.12 for the data out inside the free tier, 4.23 without it | 0.004 |
+| Cloud Run, one warm instance | Only the API | 18.52 idle with the data out, plus up to 4.11 for the requests | 0.02 |
+| GKE Autopilot | Everything, with the manifests of this repository and a load balancer for the API | 111.43 | 0.11 |
+| One `e2-standard-4` VM with kind | Everything, with the manifests of this repository | 128.65 with a 50 GiB disk and its external IP address | 0.13 |
+
+Cloud Run needs no load balancer: each service gets its own HTTPS address. The VM needs none either, its external
+IP address is enough. All options pay for the data sent out.
 
 How the Autopilot sum is built:
 
@@ -58,29 +66,34 @@ How the Autopilot sum is built:
 | Disks, 3 GiB | | | 0.39 |
 | Cluster fee, $73.00 | | | 0, covered by the monthly credit |
 | One training run | 0.5 | 4.0 | 0.002 |
+| Load balancer: forwarding rule | | | 18.25 |
+| Load balancer: 2 GiB of data processed | | | 0.02 |
+| Data sent out, 1 GiB | | | 0.12 |
 
 ## Managed and self-managed
 
 | Option | Setup | Running it | Catch |
 |--------|-------|------------|-------|
 | Cloud Run | Low: one service | Low | Only the API fits. MLflow, the registry and monitoring need another home, and the HPA, NetworkPolicy and admission policy do not carry over. Scaled to zero, the first request after a pause waits for the container and the model load, which breaks the latency requirement |
-| GKE Autopilot | Medium: a cluster, the same `kubectl apply` | Low: Google runs the nodes | Pods are billed by their requests, so every pod of the monitoring chart needs explicit requests |
+| GKE Autopilot | Medium: a cluster, the same `kubectl apply` | Low: Google runs the nodes | Pods are billed by their requests, so every pod of the monitoring chart needs explicit requests. The load balancer in front of the API alone costs 18.25 a month |
 | VM with kind | Medium: a VM, then the README from step 1 | High: the team patches the VM and the cluster | One machine, so no node failure is survived; the most expensive option at this size |
 
 ## What would lower the bill
 
-- The monitoring stack is more than half of the Autopilot sum (51.09 of 93.04). Measuring its real use and setting
+- The monitoring stack is nearly half of the Autopilot sum (51.09 of 111.43). Measuring its real use and setting
   requests to match is the first saving.
-- The API replicas keep no state, so they can run as Spot pods: 7.67 instead of 25.54 a month. The HPA minimum of 2 and
-  `maxUnavailable: 0` keep the service up when one pod is taken away.
+- The API replicas keep no state, so they can run as Spot pods: 7.67 instead of 25.54 a month, which brings the
+  Autopilot sum to 93.56. The HPA minimum of 2 and `maxUnavailable: 0` keep the service up when one pod is taken
+  away.
 - A GPU is not worth renting: one training run takes about a minute on CPU and costs $0.002.
 
 ## Decision
 
 The team runs the system on a local kind cluster and pays only for the Cloud Storage bucket, about one cent a month:
 the course asks for a local cluster, and the traffic is a demo. For a real site with a million comments a month the
-choice would be GKE Autopilot at about 93 USD a month. It runs the manifests of this repository unchanged, so the
-autoscaling, the security policies and the monitoring that the requirements ask for stay as they were tested. Cloud Run
-is cheaper for the API alone, but everything around the API would have to be rebuilt in another way.
+choice would be GKE Autopilot at about 111 USD a month, or 94 with the API on Spot pods. It runs the manifests of this
+repository unchanged, so the autoscaling, the security policies and the monitoring that the requirements ask for stay
+as they were tested. Cloud Run is cheaper for the API alone, but everything around the API would have to be rebuilt in
+another way.
 
 The new customer trial credit of 300 USD lasts for its full 90 days on any of these options.

@@ -14,7 +14,8 @@ def checks(frame: pd.DataFrame) -> list[tuple[str, bool]]:
     text, target = frame["text"], frame["target"]
     is_text = text.map(lambda value: isinstance(value, str))
     lengths = text[is_text].str.len()
-    share = target.mean()
+    binary = set(target.dropna().unique()) <= {0, 1}
+    share = target.mean() if binary else float("nan")
 
     return [
         ("columns", True),
@@ -26,7 +27,7 @@ def checks(frame: pd.DataFrame) -> list[tuple[str, bool]]:
         ("text_max_length", bool((lengths <= MAX_TEXT_LENGTH).all())),
         ("text_unique", not text.duplicated().any()),
         ("target_not_null", bool(target.notna().all())),
-        ("target_binary", set(target.dropna().unique()) <= {0, 1}),
+        ("target_binary", binary),
         ("toxic_share", TOXIC_SHARE[0] <= share <= TOXIC_SHARE[1]),
     ]
 

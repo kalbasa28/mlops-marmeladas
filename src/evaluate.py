@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 
 import joblib
 import mlflow
@@ -12,7 +14,18 @@ RUN_ID_FILE = "models/run_id.txt"
 TEST = "data/processed/test.parquet"
 TARGET = "target"
 # Identity words for the bias slice
-IDENTITY_TERMS = ("gay", "lesbian", "homosexual", "transgender", "muslim", "jewish", "christian", "black", "white")
+IDENTITY_TERMS = (
+    "gay",
+    "lesbian",
+    "homosexual",
+    "transgender",
+    "muslim",
+    "jew",
+    "jewish",
+    "christian",
+    "black",
+    "white",
+)
 SHORT_TEXT = 200
 TOP_TOKENS = 25
 
@@ -22,7 +35,7 @@ def evaluate(model, test: pd.DataFrame) -> tuple[dict[str, float], pd.Series]:
     probabilities = model.predict_proba(x)[:, 1]
     preds = model.predict(x)
 
-    identity = test["text"].str.contains(rf"\b(?:{'|'.join(IDENTITY_TERMS)})\b", case=False)
+    identity = test["text"].str.contains(rf"\b(?:{'|'.join(IDENTITY_TERMS)})s?\b", case=False)
     short = test["text"].str.len() < SHORT_TEXT
 
     metrics = {
@@ -60,6 +73,9 @@ def log_to_training_run(metrics: dict[str, float], model, y_true: pd.Series, pre
 
 
 def main() -> None:
+    if "MLFLOW_TRACKING_URI" not in os.environ:
+        sys.exit("MLFLOW_TRACKING_URI is not set, e.g. export MLFLOW_TRACKING_URI=http://127.0.0.1:5001")
+
     model = joblib.load(MODEL)
     test = pd.read_parquet(TEST)
 

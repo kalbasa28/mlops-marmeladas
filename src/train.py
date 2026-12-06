@@ -121,10 +121,13 @@ def main() -> None:
             registered_model_name=REGISTERED_MODEL_NAME,
         )
 
+        # Logged model files, as served
+        size = sum(f.file_size or 0 for f in mlflow.MlflowClient().list_logged_model_artifacts(info.model_id))
+
         os.makedirs("models", exist_ok=True)
         joblib.dump(model, MODEL)
         mlflow.log_metrics(
-            {**train_metrics, "threshold": threshold, "model_size_mb": os.path.getsize(MODEL) / 1e6},
+            {**train_metrics, "threshold": threshold, "model_size_mb": size / 1e6},
             model_id=info.model_id,
         )
         with open("models/run_id.txt", "w", newline="\n") as f:

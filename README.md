@@ -2,9 +2,10 @@
 
 Repo URL: https://github.com/kalbasa28/mlops-marmeladas
 
-Documents: [requirements](docs/requirements.md), [U1 report](docs/u1-report.md), [U2 report](docs/u2-report.md),
-[training image](docs/docker-image.md), [inference API](docs/inference-api.md),
-[cost analysis](docs/cost-analysis.md).
+Documents: [requirements](docs/requirements.md), [architecture](docs/architecture.md), [runbook](docs/runbook.md),
+[threat model](docs/threat-model.md), [images](docs/docker-image.md), [inference API](docs/inference-api.md),
+[cost analysis](docs/cost-analysis.md). Earlier predictive maintenance work: [U1 report](docs/u1-report.md),
+[U2 report](docs/u2-report.md).
 
 On Windows, use the PowerShell versions of the commands in [docs/windows.md](docs/windows.md).
 
@@ -334,7 +335,7 @@ images are pushed and pinned only from `main`.
 
 | Job | What it does | Stops the chain when |
 |---|---|---|
-| `lint`, `test` | `ruff check`, `ruff format --check`, `pytest` | a lint error, an unformatted file, a failing test |
+| `lint`, `test` | `ruff check`, `ruff format --check`, `pytest` (with `promtool` for the alert rule tests) | a lint error, an unformatted file, a failing test |
 | `pipeline` | `python src/fetch_data.py` (the raw parquet files from Hugging Face at the pinned revision, sha256 checked), `dvc repro --force` against a throwaway MLflow (`sqlite:///ci-mlflow.db` on the runner), `python src/gate.py`, the data contract and model quality tests on the new splits and model, then the model is exported as an artifact | test F1 or ROC AUC in `metrics.json` is below `gate.min_f1` / `gate.min_roc_auc` in `params.yaml`, or `fpr_identity` is above `gate.max_fpr_identity`; a data contract or model behaviour test fails |
 | `build`, `publish` | training and API images, amd64 + arm64, smoke test, end-to-end test (the API image serves the exported model, `tests/test_e2e.py` calls it over HTTP), Trivy, push as `sha-<commit>` | a failed smoke or end-to-end test, or a fixable CRITICAL vulnerability |
 | `deploy` | `github-actions[bot]` commits the new `sha-<commit>` tags into `k8s/train-job.yaml` and `k8s/api.yaml` | |
@@ -430,7 +431,8 @@ python src/heal.py approve --approved-by <your name>
 
 This checks the gate again, records the approval, moves `@champion` and restarts the API. Every step is one JSON line
 in `reports/heal-audit.jsonl`. The retraining is a normal `dvc repro --force`, so the working tree must be committed
-before it, as in section 7.
+before it, as in section 7. Afterwards commit `dvc.lock`, `metrics.json` and `models/run_id.txt`, so the repository
+names the new run.
 
 ## Stop and clean up
 

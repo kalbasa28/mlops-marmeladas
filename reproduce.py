@@ -1,4 +1,5 @@
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -70,6 +71,8 @@ def main() -> None:
     parser.add_argument("run_id")
     parser.add_argument("--tolerance", type=float, default=0.005)
     args = parser.parse_args()
+    if "MLFLOW_TRACKING_URI" not in os.environ:
+        sys.exit("MLFLOW_TRACKING_URI is not set, e.g. export MLFLOW_TRACKING_URI=http://127.0.0.1:5001")
     started = time.time()
 
     original = mlflow.get_run(args.run_id)

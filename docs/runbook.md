@@ -29,12 +29,13 @@ kubectl -n mlops logs deploy/api --tail=50
 
 ## Alerts
 
-The rules are in `k8s/monitoring/prometheus-rules.yaml`.
+The rules are in `k8s/monitoring/prometheus-rules.yaml`. `tests/test_alert_rules.py` checks with `promtool` that
+each one fires on made-up series and stays quiet on normal traffic.
 
 | Alert | Fires when | Severity |
 |-------|------------|----------|
 | `ToxicityApiHighLatencyP95` | p95 of `/predict` is above 50 ms for 2 minutes | warning |
-| `ToxicityApiHighErrorRate` | more than 1% of the requests get a 5xx answer for 2 minutes | critical |
+| `ToxicityApiHighErrorRate` | more than 1% of the `/predict` requests get a 5xx answer for 2 minutes | critical |
 | `ToxicityPredictionShift` | the share of comments predicted toxic is above 20% or below 2% for 2 minutes, while more than 1 comment a second arrives | warning |
 | `ToxicityApiDown` | no API pod answers the metrics scrape for 1 minute | critical |
 
@@ -97,7 +98,8 @@ curl 127.0.0.1:8000/health
 **Escalation.** At once, it is critical: the owner of the API. If the model is the cause, the owner of the model too.
 
 **How it was tested.** It was not fired on the cluster. The API gave no 5xx answer in any test, also not with the
-pods cut to a tenth of a CPU core.
+pods cut to a tenth of a CPU core. The rule is tested with `promtool` instead: 1 failed answer in 80 `/predict`
+answers a minute fires it, although the probes add 44 answers a minute; probes alone fire nothing.
 
 ### ToxicityPredictionShift
 
@@ -200,8 +202,9 @@ The API keeps no comment text and gets no labels back, so accuracy is not measur
 What to do:
 
 - A new version went out shortly before: roll it back, see [Rollback](#rollback).
-- Otherwise retrain as under `ToxicityPredictionShift`. The quality gate (`params.yaml`: F1 of at least 0.60, false
-  positive rate on comments that name an identity of at most 0.35) keeps a worse model from being promoted.
+- Otherwise retrain as under `ToxicityPredictionShift`. The quality gate (`params.yaml`: F1 of at least 0.60, ROC AUC
+  of at least 0.93, false positive rate on comments that name an identity of at most 0.35) keeps a worse model from
+  being promoted.
 
 ### Drift
 

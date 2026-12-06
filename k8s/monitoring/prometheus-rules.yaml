@@ -15,8 +15,8 @@ spec:
               sum by (le) (rate(toxicity_api_request_duration_seconds_bucket{endpoint="/predict"}[2m])))
         - record: toxicity:error_share:rate2m
           expr: |
-            (sum(rate(toxicity_api_requests_total{status=~"5.."}[2m])) or vector(0))
-              / sum(rate(toxicity_api_requests_total[2m]))
+            (sum(rate(toxicity_api_requests_total{endpoint="/predict", status=~"5.."}[2m])) or vector(0))
+              / sum(rate(toxicity_api_requests_total{endpoint="/predict"}[2m]))
         - record: toxicity:predicted_toxic_share:rate5m
           expr: |
             (sum(rate(toxicity_predictions_total{label="toxic"}[5m])) or vector(0))
@@ -37,7 +37,7 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: more than 1 % of the requests end in a 5xx answer
+            summary: more than 1 % of the /predict requests end in a 5xx answer
             runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicityapihigherrorrate
         - alert: ToxicityPredictionShift
           expr: |

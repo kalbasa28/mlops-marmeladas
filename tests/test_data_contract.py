@@ -42,6 +42,7 @@ def test_good_frame_passes_every_check():
         (change("text", "comment number 1"), "text_unique"),
         (change("target", None), "target_not_null"),
         (change("target", 2), "target_binary"),
+        (change("target", "toxic"), "target_binary"),
         (frame().assign(target=0), "toxic_share"),
     ],
 )

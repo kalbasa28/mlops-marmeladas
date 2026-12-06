@@ -1,77 +1,64 @@
-# Training image
+# Images
 
-`docker/Dockerfile` packages the training pipeline (`prepare` → `train` → `evaluate`). It runs once, logs the run to the cluster MLflow, and exits. It contains no data and no model: the raw CSV is mounted at run time (`docker run`) or pulled from the GCS DVC remote by the Kubernetes Job's initContainer (`k8s/train-job.yaml`), and the model goes to MLflow. For that pull the image also contains `dvc`, `dvc-gs`, `.dvc/config` and the DVC pointer; DVC runs with `core.no_scm` because there is no Git in the image.
+Three images run in the cluster. CI builds and scans the training and API images; the MLflow server image is built
+on the machine that runs kind.
 
-## Build and run
+| Image | Dockerfile | What runs in it | Packages |
+|---|---|---|---|
+| Training | `docker/Dockerfile` | The Job `train`: `src/fetch_data.py` in the init container, then `prepare_data.py`, `train.py` and `evaluate.py` once | `requirements-train.txt` |
+| API | `docker/api.Dockerfile` | `uvicorn api:app` on port 8000 | `requirements-api.txt` |
+| MLflow server | `docker/mlflow-server.Dockerfile` | `mlflow server` with the PostgreSQL driver | `ghcr.io/mlflow/mlflow:v3.17.1` plus `psycopg2-binary` |
+
+The training and API images:
+
+- start from `python:3.14.6-slim-trixie` and run `apt-get upgrade` at build time;
+- install the pinned packages into `/opt/venv` in a builder stage and copy only that venv into the final stage;
+- run as a user with uid 1000, never as root;
+- carry the commit in the label `org.opencontainers.image.revision` (`--build-arg GIT_COMMIT`).
+
+The training image holds `params.yaml`, `src/` and `data/raw.dvc`, whose md5 becomes the run's `dvc_raw_md5` tag. It
+holds no data, no model and no DVC: the init container downloads the raw files and the model goes to MLflow. The API
+image holds only `src/api.py` and loads the model from MLflow at start.
+
+## Build
 
 ```bash
 docker build -f docker/Dockerfile --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t mlops-train:local .
-
-docker run --rm --network kind \
-  -e MLFLOW_TRACKING_URI=http://mlops-control-plane:30500 \
-  -e MLFLOW_EXPERIMENT_NAME=predictive-maintenance \
-  -v "$PWD/data/raw/ai4i2020.csv:/app/data/raw/ai4i2020.csv:ro" \
-  mlops-train:local
+docker build -f docker/api.Dockerfile --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t mlops-api:local .
+docker build -f docker/mlflow-server.Dockerfile -t mlflow-server:3.17.1-pg docker/
 ```
 
-- `--network kind` puts the container on the kind cluster's Docker network. There, the node `mlops-control-plane` serves the MLflow NodePort `30500`.
-- `GIT_COMMIT` becomes the run's `git_commit` tag and the `org.opencontainers.image.revision` label. There is no git inside the image.
-- Build from a clean working tree. Otherwise the tag names a commit whose code differs from what is in the image.
+Build from a clean working tree, so the commit in the label is the code in the image.
 
 ## Size
 
-Measured 2026-10-18 on `linux/arm64`, published image `sha-719bd4f0138e`, image ID `sha256:86f1188bb794`.
+| Image | Size | Where it was measured |
+|---|---:|---|
+| Training | *CI run* | `Metadata.Size` in the Trivy report of the `build` job |
+| API | 512 MB | On the kind node (`status.images` of `kubectl get node`) |
+| MLflow server | 963 MB | On the kind node |
 
-| Measure | Value |
-|---|---:|
-| Docker image size (`docker image inspect .Size`) | 637 MB (636,788,141 B) |
-| Root filesystem (`du -sx --apparent-size /`) | 572 MB (572,214,104 B) |
-| Before E2, without `dvc` + `dvc-gs` (`sha-5702666bc8f3`) | 545 MB |
-| Same image with full `mlflow` instead of `mlflow-skinny` | 835 MB |
-
-The base image is `python:3.14.6-slim-trixie`. Most of the size is numpy, pandas, scipy and scikit-learn. Full `mlflow` would add 290 MB of server/UI packages (pyarrow, matplotlib, sqlalchemy, flask and others) that training never uses. Both variants gave identical test metrics and identical Trivy results. `dvc` + `dvc-gs` add 104 MB and 92 Python packages; accepted so that the data pointer and the training code always come from the same image (see the E2 section in the README).
+Both CI images use `mlflow-skinny`, not the full `mlflow` with its server and UI. Until 2026-12-06 the training image
+also held `dvc` and `dvc-gs`, which nothing in it ran: its venv had 144 Python packages, now it has 55.
 
 ## Trivy scan
 
-Trivy 0.75.0, `trivy image --scanners vuln`, 2026-10-18, on the image with DVC (`mlops-train:e2`, same Dockerfile as `sha-719bd4f0138e`). Full report: [`trivy-train.json`](trivy-train.json).
+The `build` job scans both CI images on both architectures with Trivy 0.75.0. A CRITICAL finding with a fix stops the
+job before anything is pushed. The full report with all severities is the artifact `trivy-<image>-<arch>`.
 
-| Layer | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | Fix available |
-|---|---:|---:|---:|---:|---:|---:|
-| Debian 13.7 OS packages | 0 | 44 | 58 | 61 | 1 | 0 |
-| Python packages | 0 | 0 | 3 | 0 | 0 | 2 |
+| Image | CRITICAL | HIGH | MEDIUM | LOW | With a fix |
+|---|---:|---:|---:|---:|---:|
+| Training | *CI run* | | | | |
+| API | *CI run* | | | | |
 
-Policy: a CRITICAL with a fix available blocks publishing the image (CI gate, see below). Each HIGH is reviewed below.
+The MLflow server image is not scanned (threat T1 in [threat-model.md](threat-model.md)).
 
-The 44 HIGH findings are 8 distinct CVEs, each repeated across the packages built from one source:
+## Published images (GHCR)
 
-| CVE | Packages | Issue | Why it is accepted |
-|---|---|---|---|
-| CVE-2026-76642, -78408, -78409, -78410 | util-linux family (`mount`, `libmount1`, `libblkid1`, `login`, …; 36 findings) | mount helpers, `nsenter` and bind-mount handling | The container runs as non-root uid 1000, never calls `mount`/`nsenter`, and has no privileges to do so |
-| CVE-2026-54369 | `libacl1` | symlink traversal privilege escalation | Needs a local attacker; the container is a short batch job with no shell access and no open port |
-| CVE-2025-69720 | ncurses (4 packages) | buffer overflow | No terminal UI runs in the image |
-| CVE-2026-16742 | `libsystemd0`, `libudev1` | systemd-homed privilege escalation | systemd is not running inside the container |
-| CVE-2026-9538 | `perl-base` | Archive-Tar denial of service | Perl is never invoked by the pipeline |
-
-None of them has a fixed Debian version yet. `apt-get upgrade` runs at build time, so a rebuild picks up fixes when Debian ships them.
-
-The 2 MEDIUM Python findings are both `pip` 26.1.2 (CVE-2026-13346, fixed in 26.2.0), one copy in the base image and one in the venv. pip only runs at build time and installs from PyPI; the training run never calls it. The third is `diskcache` 5.6.3 (CVE-2025-69872, no fix), a DVC dependency for its local cache index; it would need an attacker who can write to the container's cache directory, which is inside a short-lived pod.
-
-## Published image (GHCR)
-
-`.github/workflows/ci-cd.yml` (named `train-image.yml` until U2-5) builds the image on every push to `main`, after lint, unit tests and the quality gate (README section 13). It runs native `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) runners, does a smoke test and a Trivy gate, and pushes only after both pass. The two architectures are joined into one multi-arch tag. Docker picks the matching one on pull.
+Only a push to `main` publishes. The amd64 and arm64 builds are joined into one tag `sha-<first 12 characters of the
+commit>`, never `latest`, and the `deploy` job pins that tag in `k8s/train-job.yaml` and `k8s/api.yaml`.
 
 ```bash
-docker pull ghcr.io/kalbasa28/mlops_1:sha-719bd4f0138e
+docker pull ghcr.io/kalbasa28/mlops-marmeladas:sha-<commit>
+docker pull ghcr.io/kalbasa28/mlops-marmeladas-api:sha-<commit>
 ```
-
-| | |
-|---|---|
-| Tag | `sha-719bd4f0138e` (first 12 chars of the commit; never `latest`) |
-| Index digest | `sha256:f6878d03a74877e9a9186420f7fcd60704f80a3482f3b6884e0916eb0580e168` |
-| Platforms | `linux/amd64`, `linux/arm64` |
-| Size (`linux/arm64`, pulled) | 637 MB (636,788,141 B) |
-| `org.opencontainers.image.revision` | `719bd4f0138e0617e035996ab4e5c7d05fe0ba7d` |
-| Access | public, anonymous pull works |
-| CI run | 39162718877 (2026-10-18, 2 min 38 s) |
-
-The CI Trivy gate passed on both architectures (no CRITICAL with a fix). The previous image `sha-5702666bc8f3` (before DVC) scanned CRITICAL 0, HIGH 44, MEDIUM 60, LOW 61, UNKNOWN 1 in CI. The full JSON reports are kept as workflow artifacts (`trivy-train-amd64`, `trivy-train-arm64`).

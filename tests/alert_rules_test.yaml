@@ -1,0 +1,171 @@
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+group_eval_order:
+  - toxicity-api.records
+  - toxicity-api.alerts
+
+tests:
+  - name: slow /predict answers raise the latency alert
+    interval: 1m
+    input_series:
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/predict", le="0.05"}'
+        values: '0x15'
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/predict", le="0.1"}'
+        values: '0+60x15'
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/predict", le="+Inf"}'
+        values: '0+60x15'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ToxicityApiHighLatencyP95
+      - eval_time: 10m
+        alertname: ToxicityApiHighLatencyP95
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: p95 of /predict is above 50 ms
+              runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicityapihighlatencyp95
+
+  - name: slow probes do not count as slow /predict answers
+    interval: 1m
+    input_series:
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/predict", le="0.025"}'
+        values: '0+60x15'
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/predict", le="0.1"}'
+        values: '0+60x15'
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/predict", le="+Inf"}'
+        values: '0+60x15'
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/health", le="0.025"}'
+        values: '0x15'
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/health", le="0.1"}'
+        values: '0+24x15'
+      - series: 'toxicity_api_request_duration_seconds_bucket{endpoint="/health", le="+Inf"}'
+        values: '0+24x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ToxicityApiHighLatencyP95
+
+  - name: errors on /predict raise the error alert although probes add 44 answers a minute
+    interval: 1m
+    input_series:
+      - series: 'toxicity_api_requests_total{endpoint="/predict", status="200"}'
+        values: '0+79x15'
+      - series: 'toxicity_api_requests_total{endpoint="/predict", status="500"}'
+        values: '0+1x15'
+      - series: 'toxicity_api_requests_total{endpoint="/health", status="200"}'
+        values: '0+24x15'
+      - series: 'toxicity_api_requests_total{endpoint="/livez", status="200"}'
+        values: '0+12x15'
+      - series: 'toxicity_api_requests_total{endpoint="/metrics", status="200"}'
+        values: '0+8x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ToxicityApiHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: more than 1 % of the /predict requests end in a 5xx answer
+              runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicityapihigherrorrate
+
+  - name: probes alone raise no alert
+    interval: 1m
+    input_series:
+      - series: 'toxicity_api_requests_total{endpoint="/health", status="200"}'
+        values: '0+24x15'
+      - series: 'toxicity_api_requests_total{endpoint="/livez", status="200"}'
+        values: '0+12x15'
+      - series: 'toxicity_api_requests_total{endpoint="/metrics", status="200"}'
+        values: '0+8x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ToxicityApiHighErrorRate
+      - eval_time: 10m
+        alertname: ToxicityApiHighLatencyP95
+      - eval_time: 10m
+        alertname: ToxicityPredictionShift
+
+  - name: a toxic share of 30 % raises the shift alert
+    interval: 1m
+    input_series:
+      - series: 'toxicity_predictions_total{label="toxic"}'
+        values: '0+30x15'
+      - series: 'toxicity_predictions_total{label="ok"}'
+        values: '0+70x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ToxicityPredictionShift
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: the share of comments predicted toxic is far from the 9 % seen on the test split
+              runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicitypredictionshift
+
+  - name: no comment predicted toxic raises the shift alert
+    interval: 1m
+    input_series:
+      - series: 'toxicity_predictions_total{label="ok"}'
+        values: '0+120x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ToxicityPredictionShift
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: the share of comments predicted toxic is far from the 9 % seen on the test split
+              runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicitypredictionshift
+
+  - name: a toxic share of 9 % raises nothing
+    interval: 1m
+    input_series:
+      - series: 'toxicity_predictions_total{label="toxic"}'
+        values: '0+9x15'
+      - series: 'toxicity_predictions_total{label="ok"}'
+        values: '0+91x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ToxicityPredictionShift
+
+  - name: under one comment a second raises nothing, whatever the share
+    interval: 1m
+    input_series:
+      - series: 'toxicity_predictions_total{label="toxic"}'
+        values: '0+30x15'
+      - series: 'toxicity_predictions_total{label="ok"}'
+        values: '0+20x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ToxicityPredictionShift
+
+  - name: one pod down out of two raises nothing
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="mlops", service="api", pod="api-a"}'
+        values: '1x15'
+      - series: 'up{namespace="mlops", service="api", pod="api-b"}'
+        values: '1 1 1 0x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ToxicityApiDown
+
+  - name: no pod answering raises the down alert
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="mlops", service="api", pod="api-a"}'
+        values: '1 1 1 0x12'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ToxicityApiDown
+      - eval_time: 10m
+        alertname: ToxicityApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: no API pod answers the metrics scrape
+              runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicityapidown

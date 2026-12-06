@@ -4,13 +4,15 @@ from pathlib import Path
 
 import joblib
 import mlflow
+import mlflow.sklearn
 import pandas as pd
 from evidently import Report
 from evidently.presets import DataDriftPreset
 
+from train import REGISTERED_MODEL_NAME
+
 MODEL = "models/model.pkl"
 REFERENCE = "data/processed/train.parquet"
-RUN_ID_FILE = "models/run_id.txt"
 REFERENCE_ROWS = 5000
 OUT_DIR = "reports"
 
@@ -29,9 +31,18 @@ def profile(frame: pd.DataFrame, model) -> pd.DataFrame:
     )
 
 
+# Champion with MLflow, else the local model
+def load_model():
+    if "MLFLOW_TRACKING_URI" not in os.environ:
+        return joblib.load(MODEL), {}
+    version = mlflow.MlflowClient().get_model_version_by_alias(REGISTERED_MODEL_NAME, "champion")
+    model = mlflow.sklearn.load_model(f"models:/{REGISTERED_MODEL_NAME}/{version.version}")
+    return model, {"scored_by_version": str(version.version), "scored_by_run": version.run_id}
+
+
 # Report and drifted columns
 def run(current_file: str, name: str) -> dict[str, float]:
-    model = joblib.load(MODEL)
+    model, tags = load_model()
     reference = pd.read_parquet(REFERENCE)
     reference = reference.sample(min(REFERENCE_ROWS, len(reference)), random_state=0)
     current = pd.read_parquet(current_file)
@@ -51,8 +62,7 @@ def run(current_file: str, name: str) -> dict[str, float]:
     if "MLFLOW_TRACKING_URI" in os.environ:
         mlflow.set_experiment("toxicity-drift")
         with mlflow.start_run(run_name=name):
-            with open(RUN_ID_FILE) as f:
-                mlflow.set_tag("scored_by_run", f.read().strip())
+            mlflow.set_tags(tags)
             mlflow.log_metrics({"drifted_columns": drifted["count"], "drifted_share": drifted["share"]})
             mlflow.log_artifact(str(html))
             mlflow.log_artifact(str(report))
