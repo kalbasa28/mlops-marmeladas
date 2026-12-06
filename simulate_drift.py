@@ -10,7 +10,7 @@ TEST = "data/processed/test.parquet"
 CHUNK = 32
 
 
-# A batch unlike the training data: half of it toxic (8 % in training), cut short and in capitals
+# Shifted batch, half toxic, short, capitals
 def shifted(test: pd.DataFrame, rows: int, seed: int) -> pd.DataFrame:
     toxic = test[test["target"] == 1].sample(rows // 2, random_state=seed)
     ok = test[test["target"] == 0].sample(rows - len(toxic), random_state=seed)
@@ -19,7 +19,7 @@ def shifted(test: pd.DataFrame, rows: int, seed: int) -> pd.DataFrame:
     return batch
 
 
-# The batch goes to /predict again and again, so the rate windows of the alert fill up
+# Repeated sending to /predict
 def send(url: str, texts: list[str], seconds: int) -> int:
     sent, deadline = 0, time.time() + seconds
     while time.time() < deadline:
@@ -49,7 +49,7 @@ def main() -> None:
     test = pd.read_parquet(TEST)
     batch = test.sample(args.rows, random_state=args.seed) if args.plain else shifted(test, args.rows, args.seed)
 
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
+    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     batch.to_parquet(args.out, index=False)
     print(f"{args.out}: {len(batch)} rows, toxic share {batch['target'].mean():.2f}")
 

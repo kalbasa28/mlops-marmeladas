@@ -5,7 +5,7 @@ import mlflow
 RUN_ID_FILE = "models/run_id.txt"
 
 
-# The model of the last training run as a plain folder: the CI end-to-end test serves it without a registry
+# Last run's model as a folder
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit("usage: python src/export_model.py <folder>")

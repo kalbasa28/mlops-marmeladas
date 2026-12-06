@@ -19,7 +19,7 @@ spec:
               / sum(rate(toxicity_api_requests_total[2m]))
         - record: toxicity:predicted_toxic_share:rate5m
           expr: |
-            sum(rate(toxicity_predictions_total{label="toxic"}[5m]))
+            (sum(rate(toxicity_predictions_total{label="toxic"}[5m])) or vector(0))
               / sum(rate(toxicity_predictions_total[5m]))
     - name: toxicity-api.alerts
       rules:

@@ -6,7 +6,7 @@ MAX_TEXT_LENGTH = 10_000
 TOXIC_SHARE = (0.04, 0.15)
 
 
-# Every check of one split as (name, passed)
+# Checks of one split
 def checks(frame: pd.DataFrame) -> list[tuple[str, bool]]:
     if list(frame.columns) != COLUMNS:
         return [("columns", False)]
@@ -31,7 +31,7 @@ def checks(frame: pd.DataFrame) -> list[tuple[str, bool]]:
     ]
 
 
-# The same text on two sides lets the model be tested on what it was trained on
+# No text in two splits
 def shared_texts(splits: dict[str, pd.DataFrame]) -> list[tuple[str, bool]]:
     names = list(splits)
     return [

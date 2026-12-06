@@ -11,7 +11,7 @@ RAW = "data/raw"
 PARAMS_FILE = os.environ.get("PARAMS_FILE", "params.yaml")
 OUT_DIR = "data/processed"
 TARGET = "target"
-# A comment is toxic when at least half of its annotators said so
+# Toxic from half of the annotators
 TOXIC_FROM = 0.5
 
 
@@ -33,11 +33,11 @@ def main() -> None:
     val = load("validation")
     train = load("train")
 
-    # A text stays in one split only: test first, then validation, then train
+    # One split per text
     val = val[~val["text"].isin(test["text"])]
     train = train[~train["text"].isin(test["text"]) & ~train["text"].isin(val["text"])]
 
-    # Same toxic share as the full split
+    # Stratified sample
     share = params["sample_rows"] / len(train)
     if share < 1:
         train = train.groupby(TARGET).sample(frac=share, random_state=params["random_seed"]).sort_index()

@@ -9,7 +9,7 @@ from train import REGISTERED_MODEL_NAME, pipeline
 GATE = {"min_f1": 0.60, "max_fpr_identity": 0.35}
 
 
-# A throwaway registry in a SQLite file, with the gate fixed so params.yaml cannot move the tests
+# Throwaway SQLite registry, fixed gate
 @pytest.fixture
 def registry(tmp_path, monkeypatch):
     uri = f"sqlite:///{tmp_path}/mlflow.db"
@@ -21,7 +21,7 @@ def registry(tmp_path, monkeypatch):
     return MlflowClient()
 
 
-# A tiny model registered like train.py does it, with test metrics like evaluate.py logs them
+# Tiny registered model with eval metrics
 @pytest.fixture
 def train_version():
     def train(f1: float) -> str:

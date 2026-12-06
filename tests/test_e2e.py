@@ -11,7 +11,7 @@ COMMENTS = [{"text": "You are a stupid idiot."}, {"text": "Thank you, this artic
 pytestmark = pytest.mark.skipif(not API_URL, reason="set API_URL to a running API, e.g. http://127.0.0.1:8000")
 
 
-# Waits until the API has loaded its model
+# Wait for the model
 @pytest.fixture(scope="module")
 def api():
     with httpx2.Client(base_url=API_URL, timeout=10) as client:

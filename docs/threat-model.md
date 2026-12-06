@@ -13,7 +13,7 @@ in [architecture.md](architecture.md). Impact and likelihood are rated low (L), 
 | PostgreSQL credentials | Full access to the tracking data |
 | Container images | They are the code that runs in the cluster |
 | Comment text in requests | A comment can name a person |
-| CI secrets | The Cloud Storage reader key and the registry token |
+| CI secrets | The registry token of a workflow run |
 
 ## Where trust changes
 
@@ -35,7 +35,7 @@ in [architecture.md](architecture.md). Impact and likelihood are rated low (L), 
 | T7 | Model attacks | Very large or very many requests take the API down | Availability | M | M | At most 64 comments of 10,000 characters per request, else 422; CPU and memory limits; 2 to 6 replicas; the latency alert | No rate limit and no login on `/predict` |
 | T8 | Data and privacy | Comment text ends up in logs, metrics or reports | Comment text | M | L | The API keeps only lengths, probabilities and labels; a test checks that no text reaches metrics or logs; drift reports hold derived columns only | What the calling site does with its own copy |
 | T9 | Fairness | Comments that name an identity are flagged more often | Commenters | M | H | The gate caps the false positive rate on such comments at 0.35 (measured 0.19, against 0.04 on all non-toxic comments); a person decides | Measured on the cluster: "I am a gay man and I liked this article." scores 0.95 and is flagged |
-| T10 | CI/CD | A workflow run publishes or pins code nobody reviewed | Images, `main` | H | L | Minimal `permissions` per job, `persist-credentials: false`, images are pushed and pinned only from `main`, the key is passed to one step and deleted | `main` has no branch protection, so a direct push needs no review |
+| T10 | CI/CD | A workflow run publishes or pins code nobody reviewed | Images, `main` | H | L | Minimal `permissions` per job, `persist-credentials: false`, images are pushed and pinned only from `main`, CI holds no cloud key | `main` has no branch protection, so a direct push needs no review |
 
 ## Security requirements and the threats they answer
 

@@ -16,7 +16,7 @@ def test_metrics_of(client: MlflowClient, version: str) -> dict[str, float]:
     return {name.removeprefix("eval/"): value for name, value in run.data.metrics.items() if name.startswith("eval/")}
 
 
-# A person approves every new @champion; the name and the time stay on the version
+# Gate check, approval tags, @champion
 def promote(client: MlflowClient, version: str, approved_by: str) -> None:
     failures = gate_failures(test_metrics_of(client, version), load_gate())
     if failures:

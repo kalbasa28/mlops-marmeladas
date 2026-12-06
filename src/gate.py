@@ -13,7 +13,7 @@ def load_gate() -> dict[str, float]:
         return yaml.safe_load(f)["gate"]
 
 
-# min_f1 is a floor for f1, max_fpr_identity a ceiling for fpr_identity
+# min_ is a floor, max_ a ceiling
 def gate_failures(metrics: dict[str, float], gate: dict[str, float]) -> list[str]:
     failures = []
     for key, limit in gate.items():

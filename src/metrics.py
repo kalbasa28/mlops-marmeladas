@@ -9,7 +9,7 @@ from sklearn.metrics import (
 )
 
 
-# Metrics of the toxic class; the two AUCs only when the probabilities are given
+# Toxic class metrics, AUCs need probabilities
 def compute_metrics(y_true, y_pred, y_score=None) -> dict[str, float]:
     metrics = {
         "accuracy": accuracy_score(y_true, y_pred),
@@ -23,6 +23,6 @@ def compute_metrics(y_true, y_pred, y_score=None) -> dict[str, float]:
     return metrics
 
 
-# Share of the comments that are not toxic but were predicted toxic
+# False positives among non-toxic comments
 def false_positive_rate(y_true, y_pred) -> float:
     return float(np.asarray(y_pred)[np.asarray(y_true) == 0].mean())

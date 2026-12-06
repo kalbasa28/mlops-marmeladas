@@ -9,11 +9,11 @@ from sklearn.metrics import f1_score
 
 from train import PARAMS_FILE, TARGET, TRAIN, VAL, cutoff, dvc_raw_md5, git_commit, pipeline
 
-# The keys of params.yaml: train that Optuna changes, within the ranges in params.yaml: tune
+# Searched parameters
 SEARCHED = ("C", "ngram_max", "min_df", "max_features")
 
 
-# A float range is searched on a log scale, an integer range step by step
+# Float on a log scale, integer by steps
 def suggest(trial: optuna.Trial, key: str, low: float, high: float) -> float:
     if isinstance(low, float):
         return trial.suggest_float(key, low, high, log=True)
@@ -31,7 +31,7 @@ def main() -> None:
     train = pd.read_parquet(TRAIN)
     val = pd.read_parquet(VAL)
 
-    # One fit per trial, scored on the validation split at its own best cut-off
+    # One fit per trial, validation F1
     def objective(trial: optuna.Trial) -> float:
         candidate = params | {key: suggest(trial, key, *space[key]) for key in SEARCHED}
         with mlflow.start_run(run_name=f"trial-{trial.number:02d}", nested=True):
@@ -49,7 +49,7 @@ def main() -> None:
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=params["random_seed"]))
-    # params.yaml is the first trial, so the search can only match or beat it
+    # params.yaml as the first trial
     study.enqueue_trial({key: params[key] for key in SEARCHED})
 
     with mlflow.start_run(run_name=f"hpo-optuna-{space['n_trials']}", log_system_metrics=True):

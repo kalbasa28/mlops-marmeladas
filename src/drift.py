@@ -15,7 +15,7 @@ REFERENCE_ROWS = 5000
 OUT_DIR = "reports"
 
 
-# What is compared: the shape of the text and what the model says about it, never the text itself
+# Compared columns, never the text
 def profile(frame: pd.DataFrame, model) -> pd.DataFrame:
     text = frame["text"]
     return pd.DataFrame(
@@ -29,13 +29,14 @@ def profile(frame: pd.DataFrame, model) -> pd.DataFrame:
     )
 
 
-# Writes the report and returns how many of the compared columns drifted, and their share
+# Report and drifted columns
 def run(current_file: str, name: str) -> dict[str, float]:
     model = joblib.load(MODEL)
-    reference = pd.read_parquet(REFERENCE).sample(REFERENCE_ROWS, random_state=0)
+    reference = pd.read_parquet(REFERENCE)
+    reference = reference.sample(min(REFERENCE_ROWS, len(reference)), random_state=0)
     current = pd.read_parquet(current_file)
 
-    # Evidently 0.7 takes the current data first, the reference second
+    # Evidently 0.7 order, current then reference
     snapshot = Report([DataDriftPreset(method="psi")]).run(profile(current, model), profile(reference, model))
 
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -43,7 +44,7 @@ def run(current_file: str, name: str) -> dict[str, float]:
     snapshot.save_html(str(html))
     report.write_text(snapshot.json(), newline="\n")
 
-    # The first metric of the preset counts the columns whose distribution moved
+    # Drifted columns count
     drifted = snapshot.dict()["metrics"][0]["value"]
     print(f"{html}: {drifted['count']:.0f} drifted columns, share {drifted['share']:.2f}")
 

@@ -1,4 +1,4 @@
-# Toxic Comment Detection Pipeline - Requirements v2.1
+# Toxic Comment Detection Pipeline - Requirements v2.2
 
 Date: 2026-12-06 | Authors: kalbasa28, lukasja111
 
@@ -70,7 +70,7 @@ measured after the first push.
 
 ### 3.1 Model quality and pipeline
 
-| ID     | Category    | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category    | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|-------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-01 | Quality     | Find most toxic comments without flooding the queue | Test F1 (toxic class) >= 0.60       | `f1` in `metrics.json` / `eval/f1` in MLflow; `src/gate.py` | 0.6366 (precision 0.6128, recall 0.6622, cut-off 0.76) |
 | NFR-02 | Quality     | Toxic comments rank above non-toxic ones        | Test ROC AUC >= 0.93                  | `roc_auc` in `metrics.json`; `src/gate.py`          | 0.9407 (PR AUC 0.6917) |
@@ -81,23 +81,23 @@ measured after the first push.
 
 ### 3.2 Experiment tracking and reproducibility
 
-| ID     | Category        | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category        | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|-----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-06 | Reproducibility | Any historical run can be reproduced            | `reproduce.py <run_id>` < 2 min (data already in the DVC cache) and \|delta\| <= 0.005 on every `eval/*` metric | `python reproduce.py <run_id>` prints the time, every delta and `REPRODUCED` / `MISMATCH` | `REPRODUCED` in 69 s, delta 0.0000 on all 11 `eval/*` metrics (run from a committed copy of this version) |
 | NFR-07 | Traceability    | Every run points to the exact code that made it | 100% of runs have a `git_commit` tag that exists in the Git history | MLflow tags vs `git cat-file -e <commit>` | 3 of 3 training runs on the cluster (two Jobs, one retrain) carry `git_commit` `d2c89299d271`, which exists in the history |
-| NFR-08 | Data version    | Every run points to the exact data that made it | 100% of runs have `dvc_raw_md5` equal to the md5 in `data/raw.dvc` at that commit | MLflow tag vs `data/raw.dvc` | Run `644ec0fd`: `c2b5a9ba585e71e838d2f7edb870c799.dir`, same as `data/raw.dvc` |
+| NFR-08 | Data version    | Every run points to the exact data that made it | 100% of runs have `dvc_raw_md5` equal to the md5 in `data/raw.dvc` at that commit | MLflow tag vs `data/raw.dvc` | 3 of 3 training runs on the cluster: `c2b5a9ba585e71e838d2f7edb870c799.dir`, same as `data/raw.dvc` |
 
 ### 3.3 Training tracking and model registry
 
-| ID     | Category     | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category     | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|--------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-09 | Tracking     | Every training run is fully tracked             | 100% of `train` runs have params, system metrics, the training and validation datasets with their digests, `git_commit` and both seed tags, and the model with its environment | MLflow run page: Parameters, System metrics, Datasets, Tags, Artifacts | Run `644ec0fd`: 15 params, system metrics, datasets `train` (`14b04dda`) and `val` (`0434af0a`), all tags, model |
+| NFR-09 | Tracking     | Every training run is fully tracked             | 100% of `train` runs have params, system metrics, the training and validation datasets with their digests, `git_commit` and both seed tags, and the model with its environment | MLflow run page: Parameters, System metrics, Datasets, Tags, Artifacts | 3 of 3 training runs on the cluster: 15 params, system metrics, datasets `train` (`14b04dda`) and `val` (`0434af0a`), all tags, model |
 | NFR-10 | Search cost  | The hyperparameter search stays cheap enough to repeat | `tune.py` (10 trials) <= 10 min on a laptop CPU | Duration of the `hpo-optuna-10` run in MLflow | 6 min 10 s (run `f1174f36`, 10 child runs); best trial = the committed params, validation F1 0.6355 |
 | NFR-11 | Traceability | Every registry version points to the run that produced it | 100% of `toxicity` versions have a source run with a `git_commit` tag | MLflow Models page: version -> source run -> tags | 3 of 3 versions |
 
 ### 3.4 Inference
 
-| ID     | Category     | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category     | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|--------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-12 | Latency      | Predictions are fast enough for interactive use | p95 <= 50 ms, 100 requests of one comment | `load_test.py --url http://127.0.0.1:8000` against the NodePort | One local uvicorn process: p95 2.5 ms (500 requests, 0 errors); kind cluster, 2 replicas: p95 2.8 ms (100 requests, 0 errors) |
 | NFR-13 | Throughput   | One client is not slowed down by the service    | >= 50 req/s, single sequential client | `throughput_rps` from the same test                 | One local process: 451 req/s; kind cluster: 430 req/s |
@@ -107,7 +107,7 @@ measured after the first push.
 
 ### 3.5 Training Job configuration
 
-| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-17 | Configuration  | No environment config or credentials in the workload manifests | 0 URIs in `k8s/train-job.yaml` and `k8s/api.yaml`; no credentials in the cluster workloads except references to Secrets | `grep -cE "https?://" k8s/train-job.yaml k8s/api.yaml`; credentials: only `secretName` / `secretKeyRef` entries | 0 URIs in both; the Job and the API use no credentials at all (the dataset address lives in `src/fetch_data.py`, the MLflow address in `k8s/mlflow-config.yaml`) |
 | NFR-18 | Traceability   | A run's params are recoverable even when they came from the ConfigMap | 100% of Job runs log every param and the tag `params_file=/etc/train-params/params.yaml` | MLflow run page: Parameters, Tags | 2 of 2 Job runs: 15 params and the tag |
@@ -115,22 +115,22 @@ measured after the first push.
 
 ### 3.6 CI
 
-| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-20 | Isolation      | Unit tests need no data, model or MLflow server, so they run on any fresh CI runner | 0 network calls; no DVC pull before `pytest`; tests that need the real data or model skip | The `test` job installs only pip packages and runs `pytest` | Without data or model: 40 passed, 10 skipped; *CI run* |
+| NFR-20 | Isolation      | Unit tests need no data, model or MLflow server, so they run on any fresh CI runner | 0 network calls; no DVC pull before `pytest`; tests that need the real data or model skip | The `test` job installs only pip packages and runs `pytest` | Without data or model: 41 passed, 10 skipped; *CI run* |
 | NFR-21 | Feedback speed | A broken commit is reported quickly             | `lint` and `test` jobs each <= 3 min  | Job duration on the GitHub Actions run page         | *CI run* |
 
 ### 3.7 CD and quality gate
 
-| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-22 | Gate effectiveness | A model below the quality KPIs never gets an image or a manifest update | A gate failure skips `build`, `publish`, `deploy`: 0 images pushed, 0 manifest commits | Red run (`gate.min_f1: 0.70`) on the Actions page and in GHCR | Locally: `Quality gate FAILED: f1 = 0.6366 (minimum 0.7)`, exit code 1; *CI run* |
+| NFR-22 | Gate effectiveness | A model below the quality KPIs never gets an image or a manifest update | A gate failure skips `build`, `publish`, `deploy`: 0 images pushed, 0 manifest commits | Red run (`gate.min_f1: 0.70`) on the Actions page and in GHCR | Locally: `Quality gate FAILED: f1 = 0.6365668861011055 (minimum 0.7)`, exit code 1; *CI run* |
 | NFR-23 | Delivery time  | A good commit is ready to deploy quickly        | Push -> bot pin commit <= 20 min       | Workflow run duration                              | *CI run* |
 | NFR-24 | Rollback time  | A bad model is taken out of service quickly     | `promote.py <previous>` + `rollout restart` -> `/health` shows the old version in <= 2 min | Timed on the kind cluster | 24 s from the start of `promote.py` until `/health` gives only the old version; no failed call |
 
 ### 3.8 Monitoring, drift and privacy (new in v2.0)
 
-| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-26 | Alerting       | Every alert fires when its fault happens        | Each of the 4 alerts reaches `Firing` within 5 min of causing its fault on purpose | Alertmanager UI while the fault runs | 3 of 4. `ToxicityApiDown`: 99 s after scaling the API to 0. `ToxicityPredictionShift`: 207 s after `simulate_drift.py --url` started. `ToxicityApiHighLatencyP95`: 153 s into a load on pods cut to a tenth of a CPU core. `ToxicityApiHighErrorRate`: not fired, the API gave no 5xx answer even then |
 | NFR-27 | Drift          | A shifted batch of comments is reported, a normal one is not | Shifted batch: >= 3 of 5 columns drifted; plain test sample: 0 of 5 | `simulate_drift.py`, then `src/drift.py` on both batches | Shifted (half toxic, 120 characters, capitals): 5 of 5; plain: 0 of 5 |
@@ -138,7 +138,7 @@ measured after the first push.
 
 ### 3.9 Scale and security (new in v2.0)
 
-| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
+| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-29 | Scalability    | Load adds replicas, and they go away afterwards | >= 3 replicas within 3 min of sustained load; back to 2 within 5 min after it stops | `load_test.py --concurrency 8 --duration 120` against the NodePort; `kubectl get hpa -n mlops -w` | 3 replicas after 40 s of load, 6 after 43 s (116,184 requests, 0 errors); back to 2 replicas 148 s after it stopped |
 | NFR-30 | Admission      | Unsafe pods never start in `mlops`              | A root pod and a `:latest` image are both refused; every project workload is admitted | `kubectl run` with each, then `kubectl apply` of the project manifests | Refused: a root pod, a `:latest` image, an image without a tag, a Deployment running as root. Admitted: every project workload |
@@ -147,9 +147,9 @@ measured after the first push.
 
 ### 3.10 Extended part (new in v2.1)
 
-| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.1) |
+| ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-33 | Safe automation | The self-healing loop never changes what is served on its own | 0 promotions without a named approval; a retrained model below the gate never waits for approval; at most 3 retrains a day | `tests/test_heal.py` (4 tests on a throwaway registry); one full run on a plain and on a shifted batch | Tests pass. Full run with a local SQLite MLflow: plain batch `no_action`; shifted batch `pending_approval` after 73 s (retrain 68 s), `deployed` after the approval, version tagged with `incident` and `approved_by` |
+| NFR-33 | Safe automation | The self-healing loop never changes what is served on its own | 0 promotions without a named approval; a retrained model below the gate never waits for approval; at most 3 retrains a day | `tests/test_heal.py` (5 tests on a throwaway registry); one full run on a plain and on a shifted batch | Tests pass. Full run with a local SQLite MLflow: plain batch `no_action`; shifted batch `pending_approval` after 73 s (retrain 68 s), `deployed` after the approval, version tagged with `incident` and `approved_by` |
 | NFR-34 | Cost           | The running cost is known before any move to the cloud | Estimated monthly cost on Google Cloud at 1,000,000 comments a month <= 100 USD | `docs/cost-analysis.md`: list prices of 2026-12-06 times the requests in the manifests | 93.04 USD on GKE Autopilot (an estimate: the monitoring stack's share is assumed); 0.01 USD today (only the DVC bucket) |
 
 ## 4. Traceability matrix
@@ -194,3 +194,4 @@ measured after the first push.
 | 1.6     | 2026-11-17 | kalbasa28 | Added FR-13 (CD chain with a quality gate from `params.yaml`), FR-14 (gate in `promote.py`), FR-15 (rollback), NFR-22 (gate effectiveness), NFR-23 (delivery time), NFR-24 (rollback time). |
 | 2.0     | 2026-12-02 | lukasja111 | Team project: new problem and data (toxic comments, `google/civil_comments`), stakeholders. FR-01-FR-15 rewritten for the new pipeline (data contract, cut-off chosen on validation, slice metrics, Optuna search on the validation split, approval record on promotion, Job without credentials, data contract, model quality and end-to-end tests in CI). Added FR-16 (monitoring and alerts), FR-17 (drift), FR-18 (autoscaling), FR-19 (security policies), NFR-25 (fairness), NFR-26-NFR-28 (alerting, drift, privacy), NFR-29-NFR-32 (scaling, admission, network, vulnerabilities), and the traceability matrix. Measured values reset: the earlier ones belonged to the predictive maintenance model. |
 | 2.1     | 2026-12-06 | lukasja111 | Extended part: FR-20 (self-healing loop with a human approval), NFR-33 (safe automation), NFR-34 (cost), cost analysis in `docs/cost-analysis.md`. CI also runs on pull requests; images are pushed and pinned only from `main` (FR-12, FR-13). Measured values from the kind cluster filled in; the load for NFR-29 runs 120 s. |
+| 2.2     | 2026-12-06 | lukasja111 | Review pass: every measured value checked again against the cluster and a fresh retrain. CI downloads the raw data with `src/fetch_data.py` and no longer reads the bucket. The self-healing loop logs and counts a failed retrain. The data version and tracking values name the cluster runs. |

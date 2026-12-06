@@ -16,12 +16,12 @@ AUDIT_LOG = Path("reports/heal-audit.jsonl")
 PENDING = Path("reports/heal-pending.json")
 METRICS_FILE = "metrics.json"
 RUN_ID_FILE = "models/run_id.txt"
-# Drift means at least half of the compared columns moved
+# Share of drifted columns that counts as drift
 DRIFT_SHARE = 0.5
 MAX_RETRAINS_PER_DAY = 3
 
 
-# One JSON line per step: what the loop saw and what it did
+# One JSON line per step
 def audit(step: str, **details) -> None:
     AUDIT_LOG.parent.mkdir(parents=True, exist_ok=True)
     entry = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "step": step, **details}
@@ -38,7 +38,7 @@ def retrains_today() -> int:
     return sum(entry["step"] == "retrain" and entry["at"].startswith(today) for entry in entries)
 
 
-# Evidently is only in requirements-drift.txt, so it is imported when the check runs
+# Late import, Evidently is optional
 def drift_report(batch: str, name: str) -> dict[str, float]:
     from drift import run
 
@@ -55,7 +55,7 @@ def rollout() -> None:
     subprocess.run(["kubectl", "-n", "mlops", "rollout", "status", "deploy/api", "--timeout=300s"], check=True)
 
 
-# Drift -> retrain -> gate. It stops before the deploy: a person approves the new version first
+# Drift, retrain, gate, then wait for approval
 def check(client: MlflowClient, batch: str, incident: str) -> str:
     drifted = drift_report(batch, incident)
     audit("monitor", incident=incident, batch=batch, **drifted)
@@ -67,8 +67,12 @@ def check(client: MlflowClient, batch: str, incident: str) -> str:
         audit("blocked", incident=incident, reason=f"{MAX_RETRAINS_PER_DAY} retrains today already")
         return "blocked"
 
-    run_id = retrain()
-    audit("retrain", incident=incident, run_id=run_id)
+    audit("retrain", incident=incident)
+    try:
+        run_id = retrain()
+    except subprocess.CalledProcessError as error:
+        audit("retrain_failed", incident=incident, exit_code=error.returncode)
+        return "retrain_failed"
 
     with open(METRICS_FILE) as f:
         metrics = json.load(f)
@@ -80,11 +84,11 @@ def check(client: MlflowClient, batch: str, incident: str) -> str:
     version = str(client.search_model_versions(f"run_id = '{run_id}'")[0].version)
     client.set_model_version_tag(REGISTERED_MODEL_NAME, version, "incident", incident)
     PENDING.write_text(json.dumps({"incident": incident, "version": version, "run_id": run_id}) + "\n")
-    audit("pending_approval", incident=incident, version=version, f1=metrics["f1"])
+    audit("pending_approval", incident=incident, version=version, run_id=run_id, f1=metrics["f1"])
     return "pending_approval"
 
 
-# The second half, run by the person who looked at the new version
+# Approval and deploy
 def approve(client: MlflowClient, approved_by: str) -> str:
     if not PENDING.exists():
         sys.exit("Nothing waits for approval: run check first.")
@@ -112,7 +116,7 @@ def main() -> None:
 
     client = MlflowClient()
     status = check(client, args.batch, args.incident) if args.command == "check" else approve(client, args.approved_by)
-    sys.exit(1 if status in ("blocked", "gate_failed") else 0)
+    sys.exit(1 if status in ("blocked", "gate_failed", "retrain_failed") else 0)
 
 
 if __name__ == "__main__":

@@ -126,13 +126,6 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/predict -ContentType '
 
 ## 13. CI/CD
 
-The GitHub secret for the `pipeline` job, again without a key file:
-
-```powershell
-(gcloud iam service-accounts keys create - `
-  --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com) -join "`n" | gh secret set GCP_DVC_READER_KEY
-```
-
 The deploy and rollback commands work unchanged; use `curl.exe` instead of `curl`.
 
 ## Troubleshooting

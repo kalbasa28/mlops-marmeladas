@@ -2,6 +2,7 @@ import argparse
 import http.client
 import json
 import statistics
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,9 +12,7 @@ import pandas as pd
 
 WARMUP_REQUESTS = 10
 COMMENT_ROWS = 500
-# A client keeps its connection for this many requests, then opens a new one.
-# One connection per request runs the machine out of free ports within a minute of load;
-# one connection forever would never reach the pods that the autoscaler adds
+# Requests per connection, then a reconnect
 REQUESTS_PER_CONNECTION = 100
 
 
@@ -31,7 +30,7 @@ def timed_post(connection: http.client.HTTPConnection, body: bytes) -> tuple[flo
         ok = response.status == 200
     except http.client.HTTPException, OSError:
         ok = False
-        # The next request opens a new connection
+        # Reconnect on the next request
         connection.close()
     return (time.perf_counter() - start) * 1000, ok
 
@@ -63,7 +62,7 @@ def main() -> None:
     latencies, errors, lock = [], [], threading.Lock()
     deadline = time.perf_counter() + args.duration if args.duration else None
 
-    # Client k sends requests k, k + concurrency, ... until the count or the time is used up
+    # One client
     def client(k: int) -> None:
         connection, sent, i = connect(), 0, k
         while time.perf_counter() < deadline if deadline else i < args.requests:
@@ -80,6 +79,9 @@ def main() -> None:
     with ThreadPoolExecutor(args.concurrency) as pool:
         list(pool.map(client, range(args.concurrency)))
     elapsed = time.perf_counter() - started
+
+    if not latencies:
+        sys.exit(f"All {len(errors)} requests failed: is the API up at {args.url}?")
 
     latencies.sort()
     sent = len(latencies) + len(errors)

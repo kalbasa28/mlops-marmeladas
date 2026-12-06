@@ -14,7 +14,7 @@ list prices in USD for `europe-central2` (Warsaw, where the DVC bucket already i
 | MLflow and PostgreSQL | 0.3 vCPU and 0.75 GiB together, 3 GiB of disk | `k8s/mlflow.yaml`, `k8s/postgres.yaml` |
 | Monitoring stack | 1 vCPU and 2 GiB | An assumption on the safe side: at rest on the kind cluster its six pods used 0.04 vCPU and 0.8 GiB (`kubectl top pods -n monitoring`, 2026-12-06) |
 | Training Job | 0.5 vCPU and 4 GiB for about 2 minutes per run | `k8s/train-job.yaml`, pipeline time 71 s |
-| Raw data | 0.39 GiB in Cloud Storage | `data/raw`, 422,069,263 bytes |
+| Raw data | 0.39 GiB in Cloud Storage | `data/raw`, 422,061,071 bytes |
 
 The traffic is far below what the minimum of 2 replicas can answer, so the bill is the cost of keeping the system up,
 not the cost of the requests. Ten times the traffic (3.8 requests per second) would cost the same.

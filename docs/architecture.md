@@ -42,7 +42,7 @@ flowchart LR
 
     hf --> job
     dvc -->|"dvc push, dvc pull"| gcs
-    gcs --> ci
+    hf --> ci
     ghcr --> job
     ghcr --> api
     dvc -->|"runs, models :5001"| mlflow
@@ -82,7 +82,7 @@ PostgreSQL has no port outside the cluster.
 
 ## How a model reaches production
 
-1. A commit on `main` starts CI. The pipeline retrains from the DVC-tracked data and the gate decides whether the
+1. A commit on `main` starts CI. The pipeline downloads the pinned data, retrains, and the gate decides whether the
    commit may ship. Only then are the images built, tested end to end, scanned and published.
 2. The Job trains the same commit inside the cluster and registers a new version of `toxicity`.
 3. A person runs `promote.py <version> --approved-by <name>`. The gate is checked again on that version's metrics.

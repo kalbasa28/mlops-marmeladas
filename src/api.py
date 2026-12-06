@@ -10,7 +10,7 @@ from mlflow import MlflowClient
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, Field, conlist
 
-# The registry alias, or a folder with an exported model (the CI end-to-end test has no registry)
+# Registry alias or a model folder
 MODEL_URI = os.environ.get("MODEL_URI", "models:/toxicity@champion")
 MAX_COMMENTS = 64
 MAX_TEXT_LENGTH = 10_000
@@ -53,17 +53,17 @@ class Predictions(BaseModel):
 serving = {}
 
 
-# The alias becomes a fixed version, so a pod serves one model until it is replaced
+# Alias to a fixed version
 def resolve(uri: str) -> tuple[str, str]:
     if uri.startswith("models:/") and "@" in uri:
         name, alias = uri.removeprefix("models:/").split("@", 1)
-        # The registry gives the version as a number or as text, depending on its backend
+        # Version as text
         version = str(MlflowClient().get_model_version_by_alias(name, alias).version)
         return f"models:/{name}/{version}", version
     return uri, "local"
 
 
-# MLflow may still be starting when the API starts: try again instead of crashing at once
+# Model load with retries
 def load(uri: str, attempts: int, delay: float) -> None:
     for attempt in range(1, attempts + 1):
         try:
@@ -89,7 +89,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Toxicity API", lifespan=lifespan)
 
 
-# Every request is counted and timed under its route, unknown paths under "other"
+# Request count and duration per route
 @app.middleware("http")
 async def observe(request: Request, call_next):
     start = time.perf_counter()
@@ -123,13 +123,13 @@ def metrics() -> Response:
 @app.post("/predict")
 def predict(comments: conlist(Comment, min_length=1, max_length=MAX_COMMENTS)) -> Predictions:
     texts = [comment.text for comment in comments]
-    # One model call: the cut-off chosen in training is applied here, as predict() would do
+    # One model call, cut-off from the model
     probabilities = serving["model"].predict_proba(pd.DataFrame({"text": texts}))[:, 1]
 
     predictions = []
     for text, probability in zip(texts, probabilities, strict=True):
         toxic = bool(probability >= serving["threshold"])
-        # Only lengths and probabilities are kept, never the text
+        # Lengths and probabilities only, never the text
         TEXT_LENGTH.observe(len(text))
         PROBABILITY.observe(probability)
         PREDICTIONS.labels("toxic" if toxic else "ok").inc()

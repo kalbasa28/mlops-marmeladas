@@ -11,7 +11,7 @@ MODEL = "models/model.pkl"
 RUN_ID_FILE = "models/run_id.txt"
 TEST = "data/processed/test.parquet"
 TARGET = "target"
-# Words that name a group of people: a model can learn them as a sign of toxicity
+# Identity words for the bias slice
 IDENTITY_TERMS = ("gay", "lesbian", "homosexual", "transgender", "muslim", "jewish", "christian", "black", "white")
 SHORT_TEXT = 200
 TOP_TOKENS = 25
@@ -44,7 +44,7 @@ def log_to_training_run(metrics: dict[str, float], model, y_true: pd.Series, pre
     for name, value in metrics.items():
         client.log_metric(run_id, f"eval/{name}", value, model_id=model_id)
 
-    # The words that push the most towards toxic and away from it
+    # Top tokens
     tokens = model.named_steps["features"].named_transformers_["tfidf"].get_feature_names_out()
     weights = pd.Series(model[-1].estimator_.coef_[0], index=tokens).sort_values()
     client.log_dict(

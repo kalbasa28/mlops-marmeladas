@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 from conftest import GATE
@@ -7,7 +8,7 @@ import heal
 from train import REGISTERED_MODEL_NAME
 
 
-# The loop on a throwaway registry; the drift report, the retraining and the rollout are stand-ins
+# Loop with stand-ins for drift, retrain, rollout
 @pytest.fixture
 def loop(registry, train_version, tmp_path, monkeypatch):
     state = {"share": 1.0, "f1": 0.7, "rollouts": 0}
@@ -69,3 +70,15 @@ def test_no_more_than_three_retrains_a_day(registry, loop):
         assert heal.check(registry, "batch.parquet", "DR-4") == "pending_approval"
     assert heal.check(registry, "batch.parquet", "DR-4") == "blocked"
     assert versions(registry) == heal.MAX_RETRAINS_PER_DAY
+
+
+def test_a_failed_retrain_is_logged_and_counted(registry, loop, monkeypatch):
+    def broken() -> str:
+        raise subprocess.CalledProcessError(1, ["dvc", "repro", "--force"])
+
+    monkeypatch.setattr(heal, "retrain", broken)
+    for _ in range(heal.MAX_RETRAINS_PER_DAY):
+        assert heal.check(registry, "batch.parquet", "DR-5") == "retrain_failed"
+    assert steps()[:3] == ["monitor", "retrain", "retrain_failed"]
+    assert heal.check(registry, "batch.parquet", "DR-5") == "blocked"
+    assert versions(registry) == 0

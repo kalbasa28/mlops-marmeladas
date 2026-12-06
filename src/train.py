@@ -39,8 +39,7 @@ def flatten_params(all_params: dict) -> dict:
     return {f"{section}.{key}": value for section, values in all_params.items() for key, value in values.items()}
 
 
-# The "text" column in, the probability of toxic and the label out.
-# FixedThresholdClassifier keeps the cut-off inside the model, so predict() uses it everywhere
+# TF-IDF, logistic regression, stored cut-off
 def pipeline(params: dict) -> Pipeline:
     tfidf = TfidfVectorizer(
         ngram_range=(1, params["ngram_max"]),
@@ -62,8 +61,7 @@ def pipeline(params: dict) -> Pipeline:
     )
 
 
-# The cut-off with the best F1 on the validation split.
-# Balanced class weights push the probabilities up, so 0.5 flags too many comments
+# Cut-off with the best validation F1
 def cutoff(y_true, probabilities) -> float:
     precision, recall, thresholds = precision_recall_curve(y_true, probabilities)
     f1 = 2 * precision * recall / (precision + recall + 1e-12)
@@ -109,7 +107,7 @@ def main() -> None:
 
         model, threshold = fit(params, train, val)
 
-        # One model call: the label is the probability against the cut-off, as predict() does it
+        # Train metrics at the same cut-off
         scores = model.predict_proba(train[["text"]])[:, 1]
         train_metrics = {
             f"train/{name}": value

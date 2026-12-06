@@ -7,7 +7,7 @@ from pathlib import Path
 
 REVISION = "f2970eb3a55777454c94069077cc8d9b5866312d"
 URL = "https://huggingface.co/datasets/google/civil_comments/resolve/{revision}/data/{name}"
-# sha256 of each file at that revision, the same bytes that data/raw.dvc points to
+# sha256 per file at that revision
 FILES = {
     "train-00000-of-00002.parquet": "c20f01c3aecbdd942886cacb0ee67e995df33bc712a622fde75927ed3d6ccefe",
     "train-00001-of-00002.parquet": "a76af69d7b24758bc38b196bc422d4767935c1dd7d3c1465554649c546d99ccb",

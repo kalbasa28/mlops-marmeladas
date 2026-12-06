@@ -47,10 +47,18 @@ def raw_data_md5() -> str:
     return yaml.safe_load(RAW_DVC_FILE.read_text())["outs"][0]["md5"]
 
 
-# Every test metric of the original run is compared
+# All eval/ metrics
 def compare(original: dict[str, float], reproduced: dict[str, float], tolerance: float) -> bool:
+    names = sorted(name for name in original if name.startswith("eval/"))
+    if not names:
+        sys.exit("The original run has no eval/ metrics: nothing to compare.")
+
     ok = True
-    for name in sorted(name for name in original if name.startswith("eval/")):
+    for name in names:
+        if name not in reproduced:
+            ok = False
+            print(f"{name}: original={original[name]:.4f} reproduced=missing")
+            continue
         delta = abs(reproduced[name] - original[name])
         ok &= delta <= tolerance
         print(f"{name}: original={original[name]:.4f} reproduced={reproduced[name]:.4f} delta={delta:.4f}")

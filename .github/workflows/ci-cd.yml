@@ -69,14 +69,8 @@ jobs:
 
       - run: pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Pull the raw data from the GCS remote
-        env:
-          GCP_DVC_READER_KEY: ${{ secrets.GCP_DVC_READER_KEY }}
-        run: |
-          key="$RUNNER_TEMP/gcp-key.json"
-          printf '%s' "$GCP_DVC_READER_KEY" > "$key"
-          GOOGLE_APPLICATION_CREDENTIALS="$key" dvc pull data/raw.dvc
-          rm "$key"
+      - name: Download the raw data at the pinned revision (sha256 checked)
+        run: python src/fetch_data.py
 
       - name: Retrain from scratch (prepare -> train -> evaluate)
         run: dvc repro --force

@@ -199,7 +199,7 @@ Size and the Trivy scan results: [`docs/docker-image.md`](docs/docker-image.md).
 
 The DVC remote is a GCS bucket defined as code in `terraform/gcs/`: the Cloud Storage and IAM APIs, one bucket
 (`<project_id>-dvc`, region `europe-central2`, private, uniform bucket-level access) and a service account `dvc-reader`
-that may only read objects in this bucket (used by CI, section 13). To create your own copy you need
+that may only read objects in this bucket (CI does not use it: it downloads the data from Hugging Face). To create your own copy you need
 a GCP project with billing enabled.
 
 ```bash
@@ -261,7 +261,7 @@ kubectl logs -n mlops job/train -c train
 
 The new run appears in the MLflow UI with `git_commit` = the commit the image was built from and the tag
 `params_file=/etc/train-params/params.yaml`. With the committed params, its test metrics are identical to a `dvc repro`
-on the Mac. Like every training run, it registers a new version of `toxicity`; `@champion` does not move.
+outside the cluster. Like every training run, it registers a new version of `toxicity`; `@champion` does not move.
 
 To try other hyperparameters without a new image, change them in the ConfigMap and run the Job again:
 
@@ -335,7 +335,7 @@ images are pushed and pinned only from `main`.
 | Job | What it does | Stops the chain when |
 |---|---|---|
 | `lint`, `test` | `ruff check`, `ruff format --check`, `pytest` | a lint error, an unformatted file, a failing test |
-| `pipeline` | `dvc pull` of the raw parquet files from GCS, `dvc repro --force` against a throwaway MLflow (`sqlite:///ci-mlflow.db` on the runner), `python src/gate.py`, the data contract and model quality tests on the new splits and model, then the model is exported as an artifact | test F1 or ROC AUC in `metrics.json` is below `gate.min_f1` / `gate.min_roc_auc` in `params.yaml`, or `fpr_identity` is above `gate.max_fpr_identity`; a data contract or model behaviour test fails |
+| `pipeline` | `python src/fetch_data.py` (the raw parquet files from Hugging Face at the pinned revision, sha256 checked), `dvc repro --force` against a throwaway MLflow (`sqlite:///ci-mlflow.db` on the runner), `python src/gate.py`, the data contract and model quality tests on the new splits and model, then the model is exported as an artifact | test F1 or ROC AUC in `metrics.json` is below `gate.min_f1` / `gate.min_roc_auc` in `params.yaml`, or `fpr_identity` is above `gate.max_fpr_identity`; a data contract or model behaviour test fails |
 | `build`, `publish` | training and API images, amd64 + arm64, smoke test, end-to-end test (the API image serves the exported model, `tests/test_e2e.py` calls it over HTTP), Trivy, push as `sha-<commit>` | a failed smoke or end-to-end test, or a fixable CRITICAL vulnerability |
 | `deploy` | `github-actions[bot]` commits the new `sha-<commit>` tags into `k8s/train-job.yaml` and `k8s/api.yaml` | |
 
@@ -344,22 +344,6 @@ served comes from the cluster: the Job trains the same commit with the same data
 (`reproduce.py` measured a difference of 0.0000). `promote.py` checks the gate again on that version's metrics before it
 moves `@champion`, so a model trained outside CI (for example with params changed only in the ConfigMap) cannot reach the API
 if it is below the gate.
-
-One-time setup: the `pipeline` job reads the GCS key of the read-only service account from the GitHub secret
-`GCP_DVC_READER_KEY` (the key is never written to a file):
-
-```bash
-gcloud iam service-accounts keys create - \
-  --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com \
-  | gh secret set GCP_DVC_READER_KEY
-```
-
-Service account keys do not expire. List and delete old keys after creating a new one:
-
-```bash
-gcloud iam service-accounts keys list --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com --managed-by=user
-gcloud iam service-accounts keys delete <old-key-id> --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com
-```
 
 The first run creates the GHCR package `mlops-marmeladas-api`. It inherits the visibility of the public repository, so the kind node
 pulls it without credentials (if it is private, make it public in the package settings on GitHub).
@@ -433,7 +417,8 @@ python src/heal.py check --batch reports/batch.parquet
 | It ends with | Meaning |
 |---|---|
 | `no_action` | fewer than half of the compared columns drifted |
-| `blocked` | 3 retrains were already made today |
+| `blocked` | 3 retrains were already started today |
+| `retrain_failed` | the retraining itself failed; the attempt still counts |
 | `gate_failed` | the retrained model is below the gate, `@champion` is untouched |
 | `pending_approval` | the new version is registered and waits for a person |
 
