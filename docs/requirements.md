@@ -1,4 +1,4 @@
-# Toxic Comment Detection Pipeline - Requirements v2.3
+# Toxic Comment Detection Pipeline - Requirements v2.4
 
 Date: 2026-12-06 | Authors: kalbasa28, lukasja111
 
@@ -102,7 +102,7 @@ measured after the first push.
 | NFR-12 | Latency      | Predictions are fast enough for interactive use | p95 <= 50 ms, 100 requests of one comment | `load_test.py --url http://127.0.0.1:8000` against the NodePort | One local uvicorn process: p95 2.5 ms (500 requests, 0 errors); kind cluster, 2 replicas: p95 2.8 ms (100 requests, 0 errors) |
 | NFR-13 | Throughput   | One client is not slowed down by the service    | >= 50 req/s, single sequential client | `throughput_rps` from the same test                 | One local process: 451 req/s; kind cluster: 430 req/s |
 | NFR-14 | Model size   | The model loads quickly at pod start            | Registered model <= 50 MB             | Size of the version's artifacts in the registry     | 22.5 MiB (`model.skops` 23,573,550 bytes); logged with each model as `model_size_mb`, 23.58 for all its files |
-| NFR-15 | Image size   | The API image stays small                       | API image <= 1 GB                     | `docker image ls`                                   | 512 MB as stored on the kind node (`status.images` of `kubectl get node`) |
+| NFR-15 | Image size   | The API image stays small                       | API image <= 1 GB                     | `docker image ls`                                   | 512 MB as stored on the kind node (`status.images` of `kubectl get node`); in CI run 47677660575 512 MB on amd64 and 571 MB on arm64 |
 | NFR-16 | Availability | Restarting the API (new `@champion`, rollback) barely affects clients | <= 1% failed requests per `kubectl rollout restart deploy/api` | `load_test.py --requests 4000` against the NodePort while the restart runs | 0 of 4,000 failed; with 2 clients over a whole restart (20 s): 0 of 19,523 |
 
 ### 3.5 Training Job configuration
@@ -117,15 +117,15 @@ measured after the first push.
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-20 | Isolation      | Unit tests need no data, model or MLflow server, so they run on any fresh CI runner | 0 network calls; no DVC pull before `pytest`; tests that need the real data or model skip | The `test` job installs only pip packages and runs `pytest` | Without data or model: 43 passed, 10 skipped (the alert rule test needs `promtool`, which the `test` job installs); *CI run* |
-| NFR-21 | Feedback speed | A broken commit is reported quickly             | `lint` and `test` jobs each <= 3 min  | Job duration on the GitHub Actions run page         | *CI run* |
+| NFR-20 | Isolation      | Unit tests need no data, model or MLflow server, so they run on any fresh CI runner | 0 network calls; no DVC pull before `pytest`; tests that need the real data or model skip | The `test` job installs only pip packages and runs `pytest` | Without data or model: 43 passed, 10 skipped (the alert rule test needs `promtool`, which the `test` job installs); the same in CI run 47677660575 |
+| NFR-21 | Feedback speed | A broken commit is reported quickly             | `lint` and `test` jobs each <= 3 min  | Job duration on the GitHub Actions run page         | `lint` 8 s, `test` 1 min 38 s (CI run 47677660575) |
 
 ### 3.7 CD and quality gate
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-22 | Gate effectiveness | A model below the quality KPIs never gets an image or a manifest update | A gate failure skips `build`, `publish`, `deploy`: 0 images pushed, 0 manifest commits | Red run (`gate.min_f1: 0.70`) on the Actions page and in GHCR | Locally: `Quality gate FAILED: f1 = 0.6365668861011055 (minimum 0.7)`, exit code 1; *CI run* |
-| NFR-23 | Delivery time  | A good commit is ready to deploy quickly        | Push -> bot pin commit <= 20 min       | Workflow run duration                              | *CI run* |
+| NFR-23 | Delivery time  | A good commit is ready to deploy quickly        | Push -> bot pin commit <= 20 min       | Workflow run duration                              | Up to the end of `build` on `dev`: 6 min 13 s (CI run 47677660575); the pin commit happens only on `main`: *CI run* |
 | NFR-24 | Rollback time  | A bad model is taken out of service quickly     | `promote.py <previous>` + `rollout restart` -> `/health` shows the old version in <= 2 min | Timed on the kind cluster | 24 s from the start of `promote.py` until `/health` gives only the old version; no failed call |
 
 ### 3.8 Monitoring, drift and privacy (new in v2.0)
@@ -143,7 +143,7 @@ measured after the first push.
 | NFR-29 | Scalability    | Load adds replicas, and they go away afterwards | >= 3 replicas within 3 min of sustained load; back to 2 within 5 min after it stops | `load_test.py --concurrency 8 --duration 120` against the NodePort; `kubectl get hpa -n mlops -w` | 3 replicas after 40 s of load, 6 after 43 s (116,184 requests, 0 errors); back to 2 replicas 148 s after it stopped |
 | NFR-30 | Admission      | Unsafe pods never start in `mlops`              | A root pod and a `:latest` image are both refused; every project workload is admitted | `kubectl run` with each, then `kubectl apply` of the project manifests | Refused: a root pod, a `:latest` image, an image without a tag, a Deployment running as root, a container that sets `runAsNonRoot: false` under a pod that sets `true` (also as an init container or in a Deployment). Admitted: every project workload |
 | NFR-31 | Network        | Only MLflow reaches the database                | A probe pod in `mlops` cannot open `postgres:5432`; MLflow still works | `nc -z -w 3 postgres 5432` from a probe pod | Probe pod: `postgres:5432` blocked, `mlflow:5000` open; MLflow still logs runs |
-| NFR-32 | Vulnerabilities | No image ships with a fixable critical vulnerability | 0 fixable CRITICAL findings in both images | Trivy gate in the `build` job | *CI run* |
+| NFR-32 | Vulnerabilities | No image ships with a fixable critical vulnerability | 0 fixable CRITICAL findings in both images | Trivy gate in the `build` job | 0 in both images on amd64 and arm64 (CI run 47677660575); 47 HIGH, none with a fix |
 
 ### 3.10 Extended part (new in v2.1)
 
@@ -196,3 +196,4 @@ measured after the first push.
 | 2.1     | 2026-12-06 | lukasja111 | Extended part: FR-20 (self-healing loop with a human approval), NFR-33 (safe automation), NFR-34 (cost), cost analysis in `docs/cost-analysis.md`. CI also runs on pull requests; images are pushed and pinned only from `main` (FR-12, FR-13). Measured values from the kind cluster filled in; the load for NFR-29 runs 120 s. |
 | 2.2     | 2026-12-06 | lukasja111 | Review pass: every measured value checked again against the cluster and a fresh retrain. CI downloads the raw data with `src/fetch_data.py` and no longer reads the bucket. The self-healing loop logs and counts a failed retrain. The data version and tracking values name the cluster runs. |
 | 2.3     | 2026-12-06 | lukasja111 | Outside review: the admission policy checks each container's own `runAsNonRoot` (NFR-30); the error share counts only `/predict`, and a `promtool` unit test of all 4 alerts runs in CI (NFR-26); drift reports are scored by `@champion` (FR-17); `model_size_mb` is the size of the logged model (NFR-14); the identity slice also counts plurals and "jew", and NFR-25 is reworded to match its KPI; the load balancer and data transfer are in the cost estimate (NFR-34). |
+| 2.4     | 2026-12-06 | lukasja111 | First green CI run on the team repo (47677660575, branch `dev`, commit `8f4dc3f`): NFR-15, NFR-20, NFR-21 and NFR-32 measured, NFR-23 up to the build. The end-to-end step runs pytest with `--noconftest`. |

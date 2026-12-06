@@ -32,24 +32,35 @@ Build from a clean working tree, so the commit in the label is the code in the i
 
 ## Size
 
-| Image | Size | Where it was measured |
-|---|---:|---|
-| Training | *CI run* | `Metadata.Size` in the Trivy report of the `build` job |
-| API | 512 MB | On the kind node (`status.images` of `kubectl get node`) |
-| MLflow server | 963 MB | On the kind node |
+From the Trivy reports of CI run 47677660575 (`Metadata.Size`, commit `8f4dc3f`); the MLflow server image from the kind
+node (`status.images` of `kubectl get node`).
+
+| Image | amd64 | arm64 |
+|---|---:|---:|
+| Training | 670 MB | 715 MB |
+| API | 512 MB | 571 MB |
+| MLflow server | 963 MB | not built |
 
 Both CI images use `mlflow-skinny`, not the full `mlflow` with its server and UI. Until 2026-12-06 the training image
-also held `dvc` and `dvc-gs`, which nothing in it ran: its venv had 144 Python packages, now it has 55.
+also held `dvc` and `dvc-gs`, which nothing in it ran: its venv had 144 Python packages, now it has 55, and the image
+built with them on the kind node was 760 MB.
 
 ## Trivy scan
 
 The `build` job scans both CI images on both architectures with Trivy 0.75.0. A CRITICAL finding with a fix stops the
 job before anything is pushed. The full report with all severities is the artifact `trivy-<image>-<arch>`.
 
-| Image | CRITICAL | HIGH | MEDIUM | LOW | With a fix |
-|---|---:|---:|---:|---:|---:|
-| Training | *CI run* | | | | |
-| API | *CI run* | | | | |
+CI run 47677660575, 2026-12-06, with the same counts on amd64 and arm64:
+
+| Image | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | With a fix |
+|---|---:|---:|---:|---:|---:|---:|
+| Training | 0 | 47 | 66 | 72 | 11 | 2 |
+| API | 0 | 47 | 66 | 72 | 11 | 2 |
+
+The 47 HIGH findings are 11 CVEs in Debian 13.8 packages (util-linux, ncurses, systemd, libacl1, SQLite, perl-base),
+none with a fixed Debian version yet. `apt-get upgrade` runs at build time, so a rebuild picks up fixes when Debian
+ships them. The 2 findings with a fix are both pip 26.1.2 (CVE-2026-13346, MEDIUM, fixed in 26.2.0), one copy in the
+base image and one in the venv. pip runs only at build time.
 
 The MLflow server image is not scanned (threat T1 in [threat-model.md](threat-model.md)).
 
