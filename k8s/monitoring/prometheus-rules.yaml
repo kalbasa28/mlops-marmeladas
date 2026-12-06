@@ -15,7 +15,7 @@ spec:
               sum by (le) (rate(toxicity_api_request_duration_seconds_bucket{endpoint="/predict"}[2m])))
         - record: toxicity:error_share:rate2m
           expr: |
-            sum(rate(toxicity_api_requests_total{status=~"5.."}[2m]))
+            (sum(rate(toxicity_api_requests_total{status=~"5.."}[2m])) or vector(0))
               / sum(rate(toxicity_api_requests_total[2m]))
         - record: toxicity:predicted_toxic_share:rate5m
           expr: |

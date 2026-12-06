@@ -12,7 +12,7 @@ list prices in USD for `europe-central2` (Warsaw, where the DVC bucket already i
 | One API replica | answers about 450 requests per second, p95 2.5 ms | `docs/inference-api.md`, local run |
 | API | 2 replicas, each requesting 0.25 vCPU and 0.5 GiB | `k8s/api.yaml`, `k8s/hpa.yaml` |
 | MLflow and PostgreSQL | 0.3 vCPU and 0.75 GiB together, 3 GiB of disk | `k8s/mlflow.yaml`, `k8s/postgres.yaml` |
-| Monitoring stack | 1 vCPU and 2 GiB | An assumption until it is measured on the cluster |
+| Monitoring stack | 1 vCPU and 2 GiB | An assumption on the safe side: at rest on the kind cluster its six pods used 0.04 vCPU and 0.8 GiB (`kubectl top pods -n monitoring`, 2026-12-06) |
 | Training Job | 0.5 vCPU and 4 GiB for about 2 minutes per run | `k8s/train-job.yaml`, pipeline time 71 s |
 | Raw data | 0.39 GiB in Cloud Storage | `data/raw`, 422,069,263 bytes |
 

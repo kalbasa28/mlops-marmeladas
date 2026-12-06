@@ -1,16 +1,20 @@
 import argparse
+import http.client
 import json
 import statistics
 import threading
 import time
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 import pandas as pd
 
 WARMUP_REQUESTS = 10
 COMMENT_ROWS = 500
+# A client keeps its connection for this many requests, then opens a new one.
+# One connection per request runs the machine out of free ports within a minute of load;
+# one connection forever would never reach the pods that the autoscaler adds
+REQUESTS_PER_CONNECTION = 100
 
 
 def payloads(test_file: str) -> list[bytes]:
@@ -18,15 +22,17 @@ def payloads(test_file: str) -> list[bytes]:
     return [json.dumps([{"text": text}]).encode() for text in texts]
 
 
-def timed_post(url: str, body: bytes) -> tuple[float, bool]:
-    request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+def timed_post(connection: http.client.HTTPConnection, body: bytes) -> tuple[float, bool]:
     start = time.perf_counter()
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
-            response.read()
-            ok = response.status == 200
-    except urllib.error.URLError, ConnectionError, TimeoutError:
+        connection.request("POST", "/predict", body, {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        response.read()
+        ok = response.status == 200
+    except http.client.HTTPException, OSError:
         ok = False
+        # The next request opens a new connection
+        connection.close()
     return (time.perf_counter() - start) * 1000, ok
 
 
@@ -44,21 +50,31 @@ def main() -> None:
     args = parser.parse_args()
 
     bodies = payloads(args.test_file)
-    predict_url = f"{args.url}/predict"
+    address = urlsplit(args.url)
+
+    def connect() -> http.client.HTTPConnection:
+        return http.client.HTTPConnection(address.hostname, address.port, timeout=5)
+
+    warmup = connect()
     for body in bodies[:WARMUP_REQUESTS]:
-        timed_post(predict_url, body)
+        timed_post(warmup, body)
+    warmup.close()
 
     latencies, errors, lock = [], [], threading.Lock()
     deadline = time.perf_counter() + args.duration if args.duration else None
 
     # Client k sends requests k, k + concurrency, ... until the count or the time is used up
     def client(k: int) -> None:
-        i = k
+        connection, sent, i = connect(), 0, k
         while time.perf_counter() < deadline if deadline else i < args.requests:
-            latency_ms, ok = timed_post(predict_url, bodies[i % len(bodies)])
+            if sent and sent % REQUESTS_PER_CONNECTION == 0:
+                connection.close()
+            latency_ms, ok = timed_post(connection, bodies[i % len(bodies)])
             with lock:
                 (latencies if ok else errors).append(latency_ms)
+            sent += 1
             i += args.concurrency
+        connection.close()
 
     started = time.perf_counter()
     with ThreadPoolExecutor(args.concurrency) as pool:

@@ -447,19 +447,6 @@ This checks the gate again, records the approval, moves `@champion` and restarts
 in `reports/heal-audit.jsonl`. The retraining is a normal `dvc repro --force`, so the working tree must be committed
 before it, as in section 7.
 
-## 16. Federated variant
-
-`src/federated.py` simulates three sites that train one model without sharing their comments: each site trains on its
-own third of the training split, and only the model weights are averaged.
-
-```bash
-python src/federated.py
-```
-
-It prints the test F1 and ROC AUC of the served model, of each site alone and of the federated model after every round,
-and writes `reports/federated.json`. With `MLFLOW_TRACKING_URI` set, the run goes to the experiment
-`toxicity-federated`.
-
 ## Stop and clean up
 
 ```bash

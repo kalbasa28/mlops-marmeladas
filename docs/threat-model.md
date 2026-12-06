@@ -1,0 +1,59 @@
+# Threat model
+
+What could go wrong with this system, what stops it today and what is left open. The diagram and the components are
+in [architecture.md](architecture.md). Impact and likelihood are rated low (L), medium (M) or high (H).
+
+## What is protected
+
+| Asset | Why it matters |
+|-------|----------------|
+| The served model, `toxicity@champion` | It orders the moderators' queue |
+| Training data and its lineage | A model is only as good as the data it can be traced to |
+| MLflow database and artifacts | Runs, model versions and the approval records |
+| PostgreSQL credentials | Full access to the tracking data |
+| Container images | They are the code that runs in the cluster |
+| Comment text in requests | A comment can name a person |
+| CI secrets | The Cloud Storage reader key and the registry token |
+
+## Where trust changes
+
+- Client to API: the NodePort `127.0.0.1:8000`. Anything can arrive in a request body.
+- Developer machine to cluster: `kubectl` and the MLflow port `127.0.0.1:5001`. No login on either.
+- GitHub to registry: CI builds and pushes the images.
+- Internet to cluster: the Job downloads the data from Hugging Face, the node pulls images.
+
+## Threats
+
+| # | Area | Threat | Asset | Impact | Likelihood | What stops it today | Left open |
+|---|------|--------|-------|--------|------------|---------------------|-----------|
+| T1 | Supply chain | A dependency or base image with a known hole ships in an image | Images | H | M | Every package pinned with `==`, GitHub Actions pinned by commit, multi-stage build, Trivy stops the build on a fixable CRITICAL finding | HIGH findings only reported; the base image is pinned by tag, not by digest |
+| T2 | Supply chain | The dataset is changed upstream, or a different file is downloaded | Data | H | L | Pinned revision, sha256 of every file checked in `src/fetch_data.py`, DVC md5, the data contract in `prepare` | Label noise that is already in the pinned revision |
+| T3 | Admission | A container runs as root or from a moving tag in `mlops` | Cluster | M | M | The admission policy refuses both; every workload sets `runAsNonRoot`, drops all capabilities and forbids privilege escalation; the API has a read-only root filesystem | Other namespaces are not covered by the policy |
+| T4 | Secrets and network | The database password leaks, or another pod talks to the database | Credentials, MLflow data | H | L | The Secret is created by hand with a random value and never committed; manifests only reference it; the NetworkPolicy lets only MLflow reach port 5432; PostgreSQL has no port outside the cluster | Secrets are not encrypted at rest in kind |
+| T5 | Registry | Someone points `@champion` at a bad model | Served model | H | L | `promote.py` checks the gate and records who approved; the API pins the version at start and shows it in `/health`; the alert on the predicted toxic share | MLflow itself has no login: whoever reaches port 5001 can move the alias without `promote.py`. The port is bound to `127.0.0.1` only |
+| T6 | Model attacks | A writer hides an insult from the model with misspellings | Model quality | M | H | A person still reads the queue, the model only orders it; the share of comments predicted toxic is monitored | Measured on the cluster: "You are a stupid idiot." scores 1.00, "You are a stup1d id1ot." scores 0.71 and is not flagged. No training against this |
+| T7 | Model attacks | Very large or very many requests take the API down | Availability | M | M | At most 64 comments of 10,000 characters per request, else 422; CPU and memory limits; 2 to 6 replicas; the latency alert | No rate limit and no login on `/predict` |
+| T8 | Data and privacy | Comment text ends up in logs, metrics or reports | Comment text | M | L | The API keeps only lengths, probabilities and labels; a test checks that no text reaches metrics or logs; drift reports hold derived columns only | What the calling site does with its own copy |
+| T9 | Fairness | Comments that name an identity are flagged more often | Commenters | M | H | The gate caps the false positive rate on such comments at 0.35 (measured 0.19, against 0.04 on all non-toxic comments); a person decides | Measured on the cluster: "I am a gay man and I liked this article." scores 0.95 and is flagged |
+| T10 | CI/CD | A workflow run publishes or pins code nobody reviewed | Images, `main` | H | L | Minimal `permissions` per job, `persist-credentials: false`, images are pushed and pinned only from `main`, the key is passed to one step and deleted | `main` has no branch protection, so a direct push needs no review |
+
+## Security requirements and the threats they answer
+
+| Requirement | Threat |
+|-------------|--------|
+| NFR-17: no credentials in the workload manifests | T4 |
+| NFR-28: no comment text leaves the request | T8 |
+| NFR-30: unsafe pods never start in `mlops` | T3 |
+| NFR-31: only MLflow reaches the database | T4 |
+| NFR-32: no image ships with a fixable critical vulnerability | T1 |
+| NFR-25: mentioning an identity does not get a comment flagged | T9 |
+| NFR-33: the self-healing loop never changes what is served on its own | T5 |
+
+## Compliance
+
+The comments are public, licensed CC0 and carry no author or user id, but a comment can name a person, so the text is
+treated as personal data: the service does not store or log it. Per prediction nothing is kept; only counters and
+histograms of lengths, probabilities and labels exist. Under the EU AI Act the system is, in the team's reading, not a
+high-risk system: ordering a moderation queue is not one of the Annex III uses, and a person makes every removal
+decision. That reading would change if the model removed comments on its own. The fairness risk (T9) is the one the
+team would address first before real use.

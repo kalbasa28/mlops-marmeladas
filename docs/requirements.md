@@ -22,11 +22,10 @@ so moderators read the likely toxic ones first. A person still decides what is r
 - Scope: the U1 pipeline (reproducible training, experiment tracking) and the U2 release chain (search, registry, API,
   CI/CD with a quality gate), plus autoscaling, monitoring with alerts, drift reports, security policies and a recorded
   human approval before a model is served.
-- Extended part: a self-healing loop (drift, retrain, gate, human approval, deploy), a federated variant and a cost
-  analysis for Google Cloud (`docs/cost-analysis.md`).
-- Edge deployment does not apply: comments arrive at one central server. Federated learning is not needed for this
-  public data, but it is what several sites would use to train one filter without handing their comments to each other,
-  so `src/federated.py` measures what that variant costs in quality.
+- Extended part: a self-healing loop (drift, retrain, gate, human approval, deploy) and a cost analysis for Google Cloud
+  (`docs/cost-analysis.md`).
+- Edge deployment and federated learning do not apply: comments arrive at one central server, and the data is public,
+  so there is nothing to keep on users' devices.
 
 ### Stakeholders
 
@@ -61,13 +60,13 @@ so moderators read the likely toxic ones first. A person still decides what is r
 | FR-18 | Autoscaling: a HorizontalPodAutoscaler keeps 2 to 6 API replicas at 70% of the requested CPU | Must |
 | FR-19 | Security: in the namespace `mlops` an admission policy refuses pods that do not run as non-root and images without a fixed tag or digest; a NetworkPolicy lets only MLflow reach PostgreSQL; every workload drops all Linux capabilities and forbids privilege escalation | Must |
 | FR-20 | Self-healing loop: `python src/heal.py check --batch <file>` runs the drift report on a batch and, when at least half of the compared columns drifted, retrains (`dvc repro --force`), runs the quality gate and leaves the new version waiting; `python src/heal.py approve --approved-by <name>` promotes it and restarts the API. Every step is one JSON line in `reports/heal-audit.jsonl` | Should |
-| FR-21 | Federated variant: `python src/federated.py` splits the training comments over 3 sites, lets each site train on its own part and averages only the model weights (FedAvg, 5 rounds), then compares the result with the served model and with each site alone | Could |
 
 ## 3. Non-functional requirements
 
 "Measured" values without another note come from 2026-12-02 on a 16-thread x86 CPU with a local SQLite MLflow
-(training run `644ec0fd`, registered as version 1). Cells marked *cluster run* are measured once the system runs in
-the kind cluster; *CI run* after the first push.
+(training run `644ec0fd`, registered as version 1). Values from the kind cluster were measured on 2026-12-06 on the
+same machine, with images built from commit `d2c8929` (Job runs `634a938e` and `80f254a8`). Cells marked *CI run* are
+measured after the first push.
 
 ### 3.1 Model quality and pipeline
 
@@ -77,7 +76,7 @@ the kind cluster; *CI run* after the first push.
 | NFR-02 | Quality     | Toxic comments rank above non-toxic ones        | Test ROC AUC >= 0.93                  | `roc_auc` in `metrics.json`; `src/gate.py`          | 0.9407 (PR AUC 0.6917) |
 | NFR-25 | Fairness    | Mentioning an identity does not get a comment flagged | False positive rate on non-toxic test comments that name an identity <= 0.35 | `fpr_identity` in `metrics.json`; `src/gate.py` | 0.1895 (all non-toxic comments: 0.0363) |
 | NFR-03 | Performance | Full pipeline runs on a laptop CPU              | `dvc repro --force` <= 5 min, no GPU, peak memory <= 4 GB | Stage times and peak memory of `dvc repro`      | 71 s (prepare 9 s, train 54 s, evaluate 8 s); peak 3.5 GiB in `prepare` |
-| NFR-04 | Durability  | Tracking data survives a server restart         | 100% of runs and artifacts still present after deleting the MLflow pod | `kubectl delete pod`, then check the runs in the UI | *cluster run* |
+| NFR-04 | Durability  | Tracking data survives a server restart         | 100% of runs and artifacts still present after deleting the MLflow pod | `kubectl delete pod`, then check the runs in the UI | MLflow pod deleted: the run, the alias with its approval tags and the model files were all still there |
 | NFR-05 | Data        | The pipeline never downloads data               | 0 network calls for data inside `dvc repro`; raw data comes only from `dvc pull` or the separate `src/fetch_data.py` | Code review of `src/`: only `fetch_data.py` opens a URL, and it is not a DVC stage | 0 |
 
 ### 3.2 Experiment tracking and reproducibility
@@ -85,7 +84,7 @@ the kind cluster; *CI run* after the first push.
 | ID     | Category        | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
 |--------|-----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-06 | Reproducibility | Any historical run can be reproduced            | `reproduce.py <run_id>` < 2 min (data already in the DVC cache) and \|delta\| <= 0.005 on every `eval/*` metric | `python reproduce.py <run_id>` prints the time, every delta and `REPRODUCED` / `MISMATCH` | `REPRODUCED` in 69 s, delta 0.0000 on all 11 `eval/*` metrics (run from a committed copy of this version) |
-| NFR-07 | Traceability    | Every run points to the exact code that made it | 100% of runs have a `git_commit` tag that exists in the Git history | MLflow tags vs `git cat-file -e <commit>` | *cluster run* |
+| NFR-07 | Traceability    | Every run points to the exact code that made it | 100% of runs have a `git_commit` tag that exists in the Git history | MLflow tags vs `git cat-file -e <commit>` | 3 of 3 training runs on the cluster (two Jobs, one retrain) carry `git_commit` `d2c89299d271`, which exists in the history |
 | NFR-08 | Data version    | Every run points to the exact data that made it | 100% of runs have `dvc_raw_md5` equal to the md5 in `data/raw.dvc` at that commit | MLflow tag vs `data/raw.dvc` | Run `644ec0fd`: `c2b5a9ba585e71e838d2f7edb870c799.dir`, same as `data/raw.dvc` |
 
 ### 3.3 Training tracking and model registry
@@ -94,25 +93,25 @@ the kind cluster; *CI run* after the first push.
 |--------|--------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-09 | Tracking     | Every training run is fully tracked             | 100% of `train` runs have params, system metrics, the training and validation datasets with their digests, `git_commit` and both seed tags, and the model with its environment | MLflow run page: Parameters, System metrics, Datasets, Tags, Artifacts | Run `644ec0fd`: 15 params, system metrics, datasets `train` (`14b04dda`) and `val` (`0434af0a`), all tags, model |
 | NFR-10 | Search cost  | The hyperparameter search stays cheap enough to repeat | `tune.py` (10 trials) <= 10 min on a laptop CPU | Duration of the `hpo-optuna-10` run in MLflow | 6 min 10 s (run `f1174f36`, 10 child runs); best trial = the committed params, validation F1 0.6355 |
-| NFR-11 | Traceability | Every registry version points to the run that produced it | 100% of `toxicity` versions have a source run with a `git_commit` tag | MLflow Models page: version -> source run -> tags | *cluster run* |
+| NFR-11 | Traceability | Every registry version points to the run that produced it | 100% of `toxicity` versions have a source run with a `git_commit` tag | MLflow Models page: version -> source run -> tags | 3 of 3 versions |
 
 ### 3.4 Inference
 
 | ID     | Category     | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
 |--------|--------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-12 | Latency      | Predictions are fast enough for interactive use | p95 <= 50 ms, 100 requests of one comment | `load_test.py --url http://127.0.0.1:8000` against the NodePort | One local uvicorn process: p95 2.5 ms (500 requests, 0 errors); *cluster run* |
-| NFR-13 | Throughput   | One client is not slowed down by the service    | >= 50 req/s, single sequential client | `throughput_rps` from the same test                 | One local process: 451 req/s; *cluster run* |
+| NFR-12 | Latency      | Predictions are fast enough for interactive use | p95 <= 50 ms, 100 requests of one comment | `load_test.py --url http://127.0.0.1:8000` against the NodePort | One local uvicorn process: p95 2.5 ms (500 requests, 0 errors); kind cluster, 2 replicas: p95 2.8 ms (100 requests, 0 errors) |
+| NFR-13 | Throughput   | One client is not slowed down by the service    | >= 50 req/s, single sequential client | `throughput_rps` from the same test                 | One local process: 451 req/s; kind cluster: 430 req/s |
 | NFR-14 | Model size   | The model loads quickly at pod start            | Registered model <= 50 MB             | Size of the version's artifacts in the registry     | 22.5 MiB (`model.skops` 23,573,550 bytes) |
-| NFR-15 | Image size   | The API image stays small                       | API image <= 1 GB                     | `docker image ls`                                   | *cluster run* |
-| NFR-16 | Availability | Restarting the API (new `@champion`, rollback) barely affects clients | <= 1% failed requests per `kubectl rollout restart deploy/api` | `load_test.py --requests 4000` against the NodePort while the restart runs | *cluster run* |
+| NFR-15 | Image size   | The API image stays small                       | API image <= 1 GB                     | `docker image ls`                                   | 512 MB as stored on the kind node (`status.images` of `kubectl get node`) |
+| NFR-16 | Availability | Restarting the API (new `@champion`, rollback) barely affects clients | <= 1% failed requests per `kubectl rollout restart deploy/api` | `load_test.py --requests 4000` against the NodePort while the restart runs | 0 of 4,000 failed; with 2 clients over a whole restart (20 s): 0 of 19,523 |
 
 ### 3.5 Training Job configuration
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-17 | Configuration  | No environment config or credentials in the workload manifests | 0 URIs in `k8s/train-job.yaml` and `k8s/api.yaml`; no credentials in the cluster workloads except references to Secrets | `grep -cE "https?://" k8s/train-job.yaml k8s/api.yaml`; credentials: only `secretName` / `secretKeyRef` entries | 0 URIs in both; the Job and the API use no credentials at all (the dataset address lives in `src/fetch_data.py`, the MLflow address in `k8s/mlflow-config.yaml`) |
-| NFR-18 | Traceability   | A run's params are recoverable even when they came from the ConfigMap | 100% of Job runs log every param and the tag `params_file=/etc/train-params/params.yaml` | MLflow run page: Parameters, Tags | *cluster run* |
-| NFR-19 | Job duration   | A training Job is cheap enough to run in a defense | Job `Complete` <= 5 min on the kind cluster | `kubectl get job train -n mlops` DURATION | *cluster run* (raw download 7 s, pipeline 71 s outside the cluster) |
+| NFR-18 | Traceability   | A run's params are recoverable even when they came from the ConfigMap | 100% of Job runs log every param and the tag `params_file=/etc/train-params/params.yaml` | MLflow run page: Parameters, Tags | 2 of 2 Job runs: 15 params and the tag |
+| NFR-19 | Job duration   | A training Job is cheap enough to run in a defense | Job `Complete` <= 5 min on the kind cluster | `kubectl get job train -n mlops` DURATION | 94 s and 95 s (two Jobs) |
 
 ### 3.6 CI
 
@@ -127,13 +126,13 @@ the kind cluster; *CI run* after the first push.
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-22 | Gate effectiveness | A model below the quality KPIs never gets an image or a manifest update | A gate failure skips `build`, `publish`, `deploy`: 0 images pushed, 0 manifest commits | Red run (`gate.min_f1: 0.70`) on the Actions page and in GHCR | Locally: `Quality gate FAILED: f1 = 0.6366 (minimum 0.7)`, exit code 1; *CI run* |
 | NFR-23 | Delivery time  | A good commit is ready to deploy quickly        | Push -> bot pin commit <= 20 min       | Workflow run duration                              | *CI run* |
-| NFR-24 | Rollback time  | A bad model is taken out of service quickly     | `promote.py <previous>` + `rollout restart` -> `/health` shows the old version in <= 2 min | Timed on the kind cluster | *cluster run* |
+| NFR-24 | Rollback time  | A bad model is taken out of service quickly     | `promote.py <previous>` + `rollout restart` -> `/health` shows the old version in <= 2 min | Timed on the kind cluster | 24 s from the start of `promote.py` until `/health` gives only the old version; no failed call |
 
 ### 3.8 Monitoring, drift and privacy (new in v2.0)
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-26 | Alerting       | Every alert fires when its fault happens        | Each of the 4 alerts reaches `Firing` within 5 min of causing its fault on purpose | Alertmanager UI while the fault runs | *cluster run* |
+| NFR-26 | Alerting       | Every alert fires when its fault happens        | Each of the 4 alerts reaches `Firing` within 5 min of causing its fault on purpose | Alertmanager UI while the fault runs | 3 of 4. `ToxicityApiDown`: 99 s after scaling the API to 0. `ToxicityPredictionShift`: 207 s after `simulate_drift.py --url` started. `ToxicityApiHighLatencyP95`: 153 s into a load on pods cut to a tenth of a CPU core. `ToxicityApiHighErrorRate`: not fired, the API gave no 5xx answer even then |
 | NFR-27 | Drift          | A shifted batch of comments is reported, a normal one is not | Shifted batch: >= 3 of 5 columns drifted; plain test sample: 0 of 5 | `simulate_drift.py`, then `src/drift.py` on both batches | Shifted (half toxic, 120 characters, capitals): 5 of 5; plain: 0 of 5 |
 | NFR-28 | Privacy        | No comment text leaves the request              | 0 comment texts in metrics, logs and drift reports | `tests/test_api.py::test_metrics_count_predictions_but_never_keep_the_text`; drift reports hold only derived columns | Test passes |
 
@@ -141,9 +140,9 @@ the kind cluster; *CI run* after the first push.
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.0) |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-29 | Scalability    | Load adds replicas, and they go away afterwards | >= 3 replicas within 3 min of sustained load; back to 2 within 5 min after it stops | `load_test.py --concurrency 8 --duration 300` against the NodePort; `kubectl get hpa -n mlops -w` | *cluster run* |
-| NFR-30 | Admission      | Unsafe pods never start in `mlops`              | A root pod and a `:latest` image are both refused; every project workload is admitted | `kubectl run` with each, then `kubectl apply` of the project manifests | *cluster run* |
-| NFR-31 | Network        | Only MLflow reaches the database                | A probe pod in `mlops` cannot open `postgres:5432`; MLflow still works | `nc -z -w 3 postgres 5432` from a probe pod | *cluster run* |
+| NFR-29 | Scalability    | Load adds replicas, and they go away afterwards | >= 3 replicas within 3 min of sustained load; back to 2 within 5 min after it stops | `load_test.py --concurrency 8 --duration 120` against the NodePort; `kubectl get hpa -n mlops -w` | 3 replicas after 40 s of load, 6 after 43 s (116,184 requests, 0 errors); back to 2 replicas 148 s after it stopped |
+| NFR-30 | Admission      | Unsafe pods never start in `mlops`              | A root pod and a `:latest` image are both refused; every project workload is admitted | `kubectl run` with each, then `kubectl apply` of the project manifests | Refused: a root pod, a `:latest` image, an image without a tag, a Deployment running as root. Admitted: every project workload |
+| NFR-31 | Network        | Only MLflow reaches the database                | A probe pod in `mlops` cannot open `postgres:5432`; MLflow still works | `nc -z -w 3 postgres 5432` from a probe pod | Probe pod: `postgres:5432` blocked, `mlflow:5000` open; MLflow still logs runs |
 | NFR-32 | Vulnerabilities | No image ships with a fixable critical vulnerability | 0 fixable CRITICAL findings in both images | Trivy gate in the `build` job | *CI run* |
 
 ### 3.10 Extended part (new in v2.1)
@@ -151,8 +150,7 @@ the kind cluster; *CI run* after the first push.
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured (v2.1) |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-33 | Safe automation | The self-healing loop never changes what is served on its own | 0 promotions without a named approval; a retrained model below the gate never waits for approval; at most 3 retrains a day | `tests/test_heal.py` (4 tests on a throwaway registry); one full run on a plain and on a shifted batch | Tests pass. Full run with a local SQLite MLflow: plain batch `no_action`; shifted batch `pending_approval` after 73 s (retrain 68 s), `deployed` after the approval, version tagged with `incident` and `approved_by` |
-| NFR-34 | Federated quality | Training without pooling the comments costs little quality | Federated test F1 within 2 points of the pooled model | `python src/federated.py` | 3 sites split by comment length, 5 rounds: F1 0.6288 against 0.6366 pooled (0.8 points), ROC AUC 0.9394 against 0.9407; one site alone: F1 0.5900 to 0.6197. 21,397 numbers per site per round, 74 s |
-| NFR-35 | Cost           | The running cost is known before any move to the cloud | Estimated monthly cost on Google Cloud at 1,000,000 comments a month <= 100 USD | `docs/cost-analysis.md`: list prices of 2026-12-06 times the requests in the manifests | 93.04 USD on GKE Autopilot (an estimate: the monitoring stack's share is assumed); 0.01 USD today (only the DVC bucket) |
+| NFR-34 | Cost           | The running cost is known before any move to the cloud | Estimated monthly cost on Google Cloud at 1,000,000 comments a month <= 100 USD | `docs/cost-analysis.md`: list prices of 2026-12-06 times the requests in the manifests | 93.04 USD on GKE Autopilot (an estimate: the monitoring stack's share is assumed); 0.01 USD today (only the DVC bucket) |
 
 ## 4. Traceability matrix
 
@@ -178,8 +176,7 @@ the kind cluster; *CI run* after the first push.
 | NFR-28 | `tests/test_api.py` | `test` | Test result |
 | NFR-30, NFR-31 | `kubectl run` probes | | Refusal and timeout messages |
 | NFR-33 | `tests/test_heal.py`; `src/heal.py` | `test` | Test results; `reports/heal-audit.jsonl` |
-| NFR-34 | `src/federated.py` | | `reports/federated.json`; MLflow experiment `toxicity-federated` |
-| NFR-35 | `docs/cost-analysis.md` | | Its tables and the price pages it names |
+| NFR-34 | `docs/cost-analysis.md` | | Its tables and the price pages it names |
 | Data contract (FR-01) | `src/contract.py`; `tests/test_data_contract.py` | `test`, `pipeline` | Test results; `prepare` stops on a failed check |
 | Model behaviour (FR-02) | `tests/test_model_quality.py` | `pipeline` | Test results |
 | End to end (FR-10, FR-13) | `tests/test_e2e.py` | `build` | Test results against the built API image |
@@ -196,4 +193,4 @@ the kind cluster; *CI run* after the first push.
 | 1.5     | 2026-11-17 | kalbasa28 | Added FR-12 (CI: lint + unit tests gate the image build), NFR-20 (unit tests isolated from data/model/MLflow), NFR-21 (CI feedback speed). |
 | 1.6     | 2026-11-17 | kalbasa28 | Added FR-13 (CD chain with a quality gate from `params.yaml`), FR-14 (gate in `promote.py`), FR-15 (rollback), NFR-22 (gate effectiveness), NFR-23 (delivery time), NFR-24 (rollback time). |
 | 2.0     | 2026-12-02 | lukasja111 | Team project: new problem and data (toxic comments, `google/civil_comments`), stakeholders. FR-01-FR-15 rewritten for the new pipeline (data contract, cut-off chosen on validation, slice metrics, Optuna search on the validation split, approval record on promotion, Job without credentials, data contract, model quality and end-to-end tests in CI). Added FR-16 (monitoring and alerts), FR-17 (drift), FR-18 (autoscaling), FR-19 (security policies), NFR-25 (fairness), NFR-26-NFR-28 (alerting, drift, privacy), NFR-29-NFR-32 (scaling, admission, network, vulnerabilities), and the traceability matrix. Measured values reset: the earlier ones belonged to the predictive maintenance model. |
-| 2.1     | 2026-12-06 | lukasja111 | Extended part: FR-20 (self-healing loop with a human approval), FR-21 (federated variant), NFR-33-NFR-35, cost analysis in `docs/cost-analysis.md`. CI also runs on pull requests; images are pushed and pinned only from `main` (FR-12, FR-13). |
+| 2.1     | 2026-12-06 | lukasja111 | Extended part: FR-20 (self-healing loop with a human approval), NFR-33 (safe automation), NFR-34 (cost), cost analysis in `docs/cost-analysis.md`. CI also runs on pull requests; images are pushed and pinned only from `main` (FR-12, FR-13). Measured values from the kind cluster filled in; the load for NFR-29 runs 120 s. |

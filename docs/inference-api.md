@@ -54,7 +54,7 @@ MODEL_URI=/tmp/model uvicorn --app-dir src api:app --port 8000
 
 ## Load test
 
-`load_test.py` sends 10 warm-up requests (not measured), then `POST /predict` requests with one comment each, taken from the first 500 rows of `data/processed/test.parquet`, and prints p50/p95/p99/max latency, errors and throughput. `--requests` sets the count (default 100), `--concurrency` the number of clients sending at the same time, and `--duration` sends for that many seconds instead of a fixed count.
+`load_test.py` sends 10 warm-up requests (not measured), then `POST /predict` requests with one comment each, taken from the first 500 rows of `data/processed/test.parquet`, and prints p50/p95/p99/max latency, errors and throughput. `--requests` sets the count (default 100), `--concurrency` the number of clients sending at the same time, and `--duration` sends for that many seconds instead of a fixed count. Each client keeps its connection for 100 requests and then opens a new one, so pods added by the autoscaler get traffic too.
 
 ```bash
 python load_test.py --url http://127.0.0.1:8000 --requests 500
@@ -65,7 +65,7 @@ The NodePort reaches every API pod through the Service, so the load test runs fr
 
 ### Results
 
-Measured 2026-12-02 on a 16-thread x86 CPU: one uvicorn process outside the cluster serving the exported version 1, 0 errors in both runs. The numbers for the cluster (2 to 6 replicas behind the NodePort) follow after the first cluster deploy.
+Measured 2026-12-02 on a 16-thread x86 CPU: one uvicorn process outside the cluster serving the exported version 1, 0 errors in both runs.
 
 | Run | Requests | p50 (ms) | **p95 (ms)** | p99 (ms) | max (ms) | Throughput (req/s) |
 |-----|----------|----------|--------------|----------|----------|--------------------|
@@ -73,6 +73,18 @@ Measured 2026-12-02 on a 16-thread x86 CPU: one uvicorn process outside the clus
 | 4 clients, 10 s | 3,960 | 10.1 | **13.8** | 15.7 | 18.6 | 395.8 |
 
 - One uvicorn process runs the model on about one CPU core (Python's global interpreter lock), so four clients wait for each other: latency rises and throughput stays about the same. More replicas raise the throughput, which is what the autoscaler adds.
+
+Measured 2026-12-06 on the kind cluster on the same machine, through the NodePort, version 1, 0 errors in every run:
+
+| Run | Replicas | Requests | p50 (ms) | **p95 (ms)** | p99 (ms) | max (ms) | Throughput (req/s) |
+|-----|----------|----------|----------|--------------|----------|----------|--------------------|
+| 1 client | 2 | 100 | 2.3 | **2.8** | 3.2 | 3.3 | 430.2 |
+| 2 clients | 2 | 2,000 | 2.8 | **5.8** | 6.6 | 59.2 | 557.8 |
+| 8 clients, 120 s | 2 to 6 | 116,184 | 6.7 | **19.2** | 23.0 | 135.3 | 968.1 |
+
+- In the 120 s run the autoscaler had 3 replicas ready after 40 s and 6 after 43 s (CPU at 329% of the request against a target of 70%). 148 s after the load stopped the Deployment was back at 2 replicas.
+- The six pods counted 116,194 answers with status 200 on `/predict`: the 116,184 measured requests and the 10 warm-up ones.
+- An earlier version of `load_test.py` opened a new connection for every request. In a 120 s run with 8 clients 4,058 of 75,457 requests then failed before they reached the API (the pods counted no failed request): the host ran out of free ports. Since the script reuses connections that no longer happens.
 
 ### Before/after: one model call instead of two
 
@@ -97,6 +109,13 @@ A new model goes live with `kubectl -n mlops rollout restart deploy/api`. To mea
 python load_test.py --url http://127.0.0.1:8000 --requests 4000 &
 sleep 3 && kubectl -n mlops rollout restart deploy/api && wait
 ```
+
+Measured 2026-12-06 on the kind cluster:
+
+| Load | Failed requests | max (ms) |
+|------|-----------------|----------|
+| 1 client, 4,000 requests | 0 / 4,000 | 6.0 |
+| 2 clients for 40 s, the whole restart (20 s) inside | 0 / 19,523 | 58.8 |
 
 Measured on the earlier predictive maintenance API, with the same rollout settings (`maxSurge: 1`, `maxUnavailable: 0`, `preStop` sleep):
 
