@@ -10,12 +10,12 @@ stages:
       nfiles: 4
     - path: src/contract.py
       hash: md5
-      md5: fd05220248862ed2759cb02b79760ace
-      size: 1749
+      md5: 807ce15bd17efd2535fb7009cac43299
+      size: 1718
     - path: src/prepare_data.py
       hash: md5
-      md5: 84e0a10b3eddc75e4d94c263e35b99ca
-      size: 1777
+      md5: 845f0b510dc8f92447cd988ae2c01178
+      size: 1677
     params:
       params.yaml:
         prepare:
@@ -47,12 +47,12 @@ stages:
       size: 19619349
     - path: src/metrics.py
       hash: md5
-      md5: 768b1aa39e417db4a464089e49ab3c41
-      size: 907
+      md5: 981165eab17f1e3eee6626ae33be217a
+      size: 848
     - path: src/train.py
       hash: md5
-      md5: f6ba7498944ac18116f55bf102e98d03
-      size: 5025
+      md5: de182a028b186e2d59b3531dea0b3686
+      size: 4888
     params:
       params.yaml:
         train:
@@ -64,11 +64,11 @@ stages:
     outs:
     - path: models/model.pkl
       hash: md5
-      md5: 574c0fe9b5338936ddcab0c9f358ac6d
+      md5: 25ed73bd45b3fa9caae84d761199e7bb
       size: 968424
     - path: models/run_id.txt
       hash: md5
-      md5: a74ed8015b4d3acc4374d14eb21373cb
+      md5: 7cb416a2855390fd900f82634da32b3f
       size: 33
   evaluate:
     cmd: python src/evaluate.py
@@ -79,22 +79,22 @@ stages:
       size: 19541415
     - path: models/model.pkl
       hash: md5
-      md5: 574c0fe9b5338936ddcab0c9f358ac6d
+      md5: 25ed73bd45b3fa9caae84d761199e7bb
       size: 968424
     - path: models/run_id.txt
       hash: md5
-      md5: a74ed8015b4d3acc4374d14eb21373cb
+      md5: 7cb416a2855390fd900f82634da32b3f
       size: 33
     - path: src/evaluate.py
       hash: md5
-      md5: e2279082a4f8c312204bc44c1b6115de
-      size: 2614
+      md5: 940fb6aaab2e3034519c6a7cd6f6d4be
+      size: 2747
     - path: src/metrics.py
       hash: md5
-      md5: 768b1aa39e417db4a464089e49ab3c41
-      size: 907
+      md5: 981165eab17f1e3eee6626ae33be217a
+      size: 848
     outs:
     - path: metrics.json
       hash: md5
-      md5: d18bd0c13cc9a91bfcc3e8dae28155e7
-      size: 355
+      md5: 5cd634cfae608b077a6594990392075b
+      size: 354
