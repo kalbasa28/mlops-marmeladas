@@ -1,2 +1,3 @@
-/train.csv
-/test.csv
+/train.parquet
+/val.parquet
+/test.parquet

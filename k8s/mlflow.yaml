@@ -27,12 +27,20 @@ spec:
         app: mlflow
     spec:
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: mlflow
           image: mlflow-server:3.17.1-pg
           ports:
             - containerPort: 5000
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
           env:
             - name: DB_USER
               valueFrom:

@@ -3,8 +3,9 @@ kind: Deployment
 metadata:
   name: api
   namespace: mlops
+  labels:
+    app: api
 spec:
-  replicas: 2
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -18,41 +19,68 @@ spec:
       labels:
         app: api
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: api
           image: ghcr.io/kalbasa28/mlops-marmeladas-api:sha-164b0b59c54a
           ports:
-            - containerPort: 8000
+            - name: http
+              containerPort: 8000
           envFrom:
             - configMapRef:
                 name: mlflow-config
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           lifecycle:
             preStop:
               sleep:
                 seconds: 5
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /health
-              port: 8000
+              port: http
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /health
-              port: 8000
-            initialDelaySeconds: 60
+              path: /livez
+              port: http
             periodSeconds: 10
           resources:
-            requests: {cpu: 250m, memory: 256Mi}
-            limits: {memory: 1Gi}
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: api
   namespace: mlops
+  labels:
+    app: api
 spec:
+  type: NodePort
   selector:
     app: api
   ports:
-    - port: 8000
-      targetPort: 8000
+    - name: http
+      port: 8000
+      targetPort: http
+      nodePort: 30800

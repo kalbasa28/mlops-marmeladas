@@ -37,16 +37,7 @@ Activate the venv (`.venv\Scripts\Activate.ps1`) in every new terminal.
 
 ## 2. Get the raw data
 
-Option A (`gcloud auth application-default login`, `dvc pull`) is the same as in the README.
-
-Option B, from UCI (`curl.exe` and `tar` ship with Windows 10 and later):
-
-```powershell
-curl.exe -L -o "$env:TEMP\ai4i.zip" "https://archive.ics.uci.edu/static/public/601/ai4i+2020+predictive+maintenance+dataset.zip"
-tar -xf "$env:TEMP\ai4i.zip" -C data/raw ai4i2020.csv
-dvc commit --force data/raw/ai4i2020.csv.dvc
-dvc status data/raw/ai4i2020.csv.dvc
-```
+Both options are the same as in the README: `fetch_data.py` uses only the Python standard library.
 
 ## 3. Create the cluster and start MLflow
 
@@ -57,6 +48,8 @@ docker build -f docker/mlflow-server.Dockerfile -t mlflow-server:3.17.1-pg docke
 kind load docker-image mlflow-server:3.17.1-pg --name mlops
 
 kubectl apply -f k8s/namespace.yaml
+kubectl apply -f k8s/policy/
+kubectl apply -k k8s/metrics-server
 kubectl apply -f k8s/mlflow-config.yaml
 $bytes = New-Object byte[] 16
 [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -99,15 +92,15 @@ docker pull $IMAGE
 
 docker run --rm --network kind `
   -e MLFLOW_TRACKING_URI=http://mlops-control-plane:30500 `
-  -e MLFLOW_EXPERIMENT_NAME=predictive-maintenance `
-  -v "${PWD}\data\raw\ai4i2020.csv:/app/data/raw/ai4i2020.csv:ro" `
+  -e MLFLOW_EXPERIMENT_NAME=toxicity `
+  -v "${PWD}\data\raw:/app/data/raw:ro" `
   $IMAGE
 ```
 
 Lint and tests (PowerShell 5.1 has no `&&`):
 
 ```powershell
-pip install -r requirements-train.txt -r requirements-api.txt -r requirements-dev.txt
+pip install -r requirements.txt -r requirements-api.txt -r requirements-dev.txt
 ruff check .; if ($?) { ruff format --check . }
 pytest
 ```
@@ -118,24 +111,6 @@ The README commands work unchanged in PowerShell, `cd ../..` and `"$(terraform .
 
 ## 11. Training as a Kubernetes Job
 
-There is no `/dev/stdin` on Windows. This builds the Secret in memory, so the key is still never written to a file:
-
-```powershell
-$key = (gcloud iam service-accounts keys create - `
-  --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com) -join "`n"
-$keyB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($key))
-@"
-apiVersion: v1
-kind: Secret
-metadata:
-  name: dvc-reader-key
-  namespace: mlops
-data:
-  key.json: $keyB64
-"@ | kubectl apply -f -
-Remove-Variable key, keyB64
-```
-
 The `train-params` ConfigMap command (`kubectl create configmap ... | kubectl apply -f -`) works unchanged.
 `kubectl edit` opens Notepad.
 
@@ -144,11 +119,9 @@ The `train-params` ConfigMap command (`kubectl create configmap ... | kubectl ap
 In Windows PowerShell 5.1, `curl` is an alias of `Invoke-WebRequest`. Call `curl.exe`, or use `Invoke-RestMethod`:
 
 ```powershell
-kubectl -n mlops port-forward svc/api 8000:8000      # keep running in a second terminal
-curl.exe localhost:8000/health
-Invoke-RestMethod -Method Post -Uri http://localhost:8000/predict -ContentType 'application/json' -Body '{
-  "type": "L", "air_temperature_k": 298.9, "process_temperature_k": 309.1,
-  "rotational_speed_rpm": 2861, "torque_nm": 4.6, "tool_wear_min": 143}'
+curl.exe 127.0.0.1:8000/health
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/predict -ContentType 'application/json' -Body '[
+  {"text": "You are a stupid idiot."}, {"text": "Thank you, this article was very helpful."}]'
 ```
 
 ## 13. CI/CD

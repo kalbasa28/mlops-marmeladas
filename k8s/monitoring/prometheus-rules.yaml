@@ -1,0 +1,59 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: api
+  namespace: mlops
+  labels:
+    release: prometheus
+spec:
+  groups:
+    - name: toxicity-api.records
+      rules:
+        - record: toxicity:predict_latency_seconds:p95
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(toxicity_api_request_duration_seconds_bucket{endpoint="/predict"}[2m])))
+        - record: toxicity:error_share:rate2m
+          expr: |
+            sum(rate(toxicity_api_requests_total{status=~"5.."}[2m]))
+              / sum(rate(toxicity_api_requests_total[2m]))
+        - record: toxicity:predicted_toxic_share:rate5m
+          expr: |
+            sum(rate(toxicity_predictions_total{label="toxic"}[5m]))
+              / sum(rate(toxicity_predictions_total[5m]))
+    - name: toxicity-api.alerts
+      rules:
+        - alert: ToxicityApiHighLatencyP95
+          expr: toxicity:predict_latency_seconds:p95 > 0.05
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: p95 of /predict is above 50 ms
+            runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicityapihighlatencyp95
+        - alert: ToxicityApiHighErrorRate
+          expr: toxicity:error_share:rate2m > 0.01
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: more than 1 % of the requests end in a 5xx answer
+            runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicityapihigherrorrate
+        - alert: ToxicityPredictionShift
+          expr: |
+            (toxicity:predicted_toxic_share:rate5m > 0.20 or toxicity:predicted_toxic_share:rate5m < 0.02)
+              and on() sum(rate(toxicity_predictions_total[5m])) > 1
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: the share of comments predicted toxic is far from the 9 % seen on the test split
+            runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicitypredictionshift
+        - alert: ToxicityApiDown
+          expr: absent(up{namespace="mlops", service="api"} == 1)
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: no API pod answers the metrics scrape
+            runbook_url: https://github.com/kalbasa28/mlops-marmeladas/blob/main/docs/runbook.md#toxicityapidown

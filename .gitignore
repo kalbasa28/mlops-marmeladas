@@ -232,3 +232,7 @@ mlflow.db
 *.tfstate
 *.tfstate.*
 tfplan
+
+# Project outputs that never go to Git
+reports/
+ci-mlflow.db

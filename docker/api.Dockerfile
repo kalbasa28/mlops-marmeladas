@@ -20,7 +20,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
 RUN useradd --create-home --uid 1000 apiuser
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
-COPY --chown=apiuser:apiuser src/api.py src/features.py ./
+COPY --chown=apiuser:apiuser src/api.py ./
 USER apiuser
 EXPOSE 8000
 CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]

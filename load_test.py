@@ -1,31 +1,21 @@
 import argparse
-import csv
 import json
 import statistics
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
-TYPE_NAMES = {"0": "L", "1": "M", "2": "H"}
+import pandas as pd
+
 WARMUP_REQUESTS = 10
+COMMENT_ROWS = 500
 
 
-def payloads(test_csv: str) -> list[bytes]:
-    with open(test_csv) as f:
-        rows = list(csv.DictReader(f))
-    return [
-        json.dumps(
-            {
-                "type": TYPE_NAMES[row["Type"]],
-                "air_temperature_k": float(row["Air temperature [K]"]),
-                "process_temperature_k": float(row["Process temperature [K]"]),
-                "rotational_speed_rpm": float(row["Rotational speed [rpm]"]),
-                "torque_nm": float(row["Torque [Nm]"]),
-                "tool_wear_min": float(row["Tool wear [min]"]),
-            }
-        ).encode()
-        for row in rows
-    ]
+def payloads(test_file: str) -> list[bytes]:
+    texts = pd.read_parquet(test_file, columns=["text"])["text"].head(COMMENT_ROWS)
+    return [json.dumps([{"text": text}]).encode() for text in texts]
 
 
 def timed_post(url: str, body: bytes) -> tuple[float, bool]:
@@ -48,36 +38,47 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--requests", type=int, default=100)
-    parser.add_argument("--test-csv", default="data/processed/test.csv")
+    parser.add_argument("--concurrency", type=int, default=1, help="clients sending at the same time")
+    parser.add_argument("--duration", type=float, help="send for this many seconds instead of --requests requests")
+    parser.add_argument("--test-file", default="data/processed/test.parquet")
     args = parser.parse_args()
 
-    bodies = payloads(args.test_csv)
+    bodies = payloads(args.test_file)
     predict_url = f"{args.url}/predict"
     for body in bodies[:WARMUP_REQUESTS]:
         timed_post(predict_url, body)
 
-    latencies, errors = [], 0
+    latencies, errors, lock = [], [], threading.Lock()
+    deadline = time.perf_counter() + args.duration if args.duration else None
+
+    # Client k sends requests k, k + concurrency, ... until the count or the time is used up
+    def client(k: int) -> None:
+        i = k
+        while time.perf_counter() < deadline if deadline else i < args.requests:
+            latency_ms, ok = timed_post(predict_url, bodies[i % len(bodies)])
+            with lock:
+                (latencies if ok else errors).append(latency_ms)
+            i += args.concurrency
+
     started = time.perf_counter()
-    for i in range(args.requests):
-        latency_ms, ok = timed_post(predict_url, bodies[i % len(bodies)])
-        if ok:
-            latencies.append(latency_ms)
-        else:
-            errors += 1
+    with ThreadPoolExecutor(args.concurrency) as pool:
+        list(pool.map(client, range(args.concurrency)))
     elapsed = time.perf_counter() - started
 
     latencies.sort()
+    sent = len(latencies) + len(errors)
     print(
         json.dumps(
             {
                 "url": args.url,
-                "requests": args.requests,
-                "errors": errors,
+                "requests": sent,
+                "errors": len(errors),
+                "concurrency": args.concurrency,
                 "p50_ms": round(statistics.median(latencies), 1),
                 "p95_ms": round(percentile(latencies, 95), 1),
                 "p99_ms": round(percentile(latencies, 99), 1),
                 "max_ms": round(latencies[-1], 1),
-                "throughput_rps": round(args.requests / elapsed, 1),
+                "throughput_rps": round(sent / elapsed, 1),
             },
             indent=2,
         )

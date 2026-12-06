@@ -1,57 +1,113 @@
+import os
+import sys
+import time
 from contextlib import asynccontextmanager
-from typing import Literal
 
 import mlflow.sklearn
 import pandas as pd
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from mlflow import MlflowClient
-from pydantic import BaseModel, Field
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from pydantic import BaseModel, Field, conlist
 
-from features import FEATURE_COLUMNS, TYPE_CODES
+# The registry alias, or a folder with an exported model (the CI end-to-end test has no registry)
+MODEL_URI = os.environ.get("MODEL_URI", "models:/toxicity@champion")
+MAX_COMMENTS = 64
+MAX_TEXT_LENGTH = 10_000
 
-REGISTERED_MODEL_NAME = "predictive-maintenance"
-ALIAS = "champion"
+REQUESTS = Counter("toxicity_api_requests_total", "HTTP requests", ["endpoint", "status"])
+DURATION = Histogram(
+    "toxicity_api_request_duration_seconds",
+    "HTTP request duration",
+    ["endpoint"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5),
+)
+PREDICTIONS = Counter("toxicity_predictions_total", "Predicted comments", ["label"])
+TEXT_LENGTH = Histogram(
+    "toxicity_text_length_chars",
+    "Length of the received comments",
+    buckets=(25, 50, 100, 200, 400, 800, 1600, 3200),
+)
+PROBABILITY = Histogram(
+    "toxicity_probability",
+    "Predicted probability of toxic",
+    buckets=(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9),
+)
+MODEL_INFO = Gauge("toxicity_model_info", "Served model version", ["version"])
 
 
-class MachineReading(BaseModel):
-    type: Literal["L", "M", "H"]
-    air_temperature_k: float = Field(gt=0)
-    process_temperature_k: float = Field(gt=0)
-    rotational_speed_rpm: float = Field(ge=0)
-    torque_nm: float = Field(ge=0)
-    tool_wear_min: float = Field(ge=0)
-
-    def to_model_row(self) -> list:
-        return [
-            TYPE_CODES[self.type],
-            self.air_temperature_k,
-            self.process_temperature_k,
-            self.rotational_speed_rpm,
-            self.torque_nm,
-            self.tool_wear_min,
-        ]
+class Comment(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
 
 
 class Prediction(BaseModel):
-    failure: bool
-    failure_probability: float
+    toxic: bool
+    probability: float
+
+
+class Predictions(BaseModel):
     model_version: str
+    predictions: list[Prediction]
 
 
 serving = {}
 
 
+# The alias becomes a fixed version, so a pod serves one model until it is replaced
+def resolve(uri: str) -> tuple[str, str]:
+    if uri.startswith("models:/") and "@" in uri:
+        name, alias = uri.removeprefix("models:/").split("@", 1)
+        # The registry gives the version as a number or as text, depending on its backend
+        version = str(MlflowClient().get_model_version_by_alias(name, alias).version)
+        return f"models:/{name}/{version}", version
+    return uri, "local"
+
+
+# MLflow may still be starting when the API starts: try again instead of crashing at once
+def load(uri: str, attempts: int, delay: float) -> None:
+    for attempt in range(1, attempts + 1):
+        try:
+            pinned, version = resolve(uri)
+            model = mlflow.sklearn.load_model(pinned)
+            serving.update(model=model, threshold=float(model[-1].threshold), version=version)
+            print(f"Loaded {pinned}", flush=True)
+            return
+        except Exception as exc:
+            print(f"Model load failed ({attempt}/{attempts}): {exc}", flush=True)
+            time.sleep(delay)
+    sys.exit(1)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    champion = MlflowClient().get_model_version_by_alias(REGISTERED_MODEL_NAME, ALIAS)
-    serving["model"] = mlflow.sklearn.load_model(f"models:/{REGISTERED_MODEL_NAME}/{champion.version}")
-    serving["version"] = champion.version
-    print(f"Loaded {REGISTERED_MODEL_NAME}@{ALIAS} = version {champion.version} (run {champion.run_id})")
+    load(MODEL_URI, int(os.environ.get("LOAD_ATTEMPTS", "30")), float(os.environ.get("LOAD_DELAY", "5")))
+    MODEL_INFO.labels(serving["version"]).set(1)
     yield
     serving.clear()
 
 
-app = FastAPI(title="Predictive maintenance API", lifespan=lifespan)
+app = FastAPI(title="Toxicity API", lifespan=lifespan)
+
+
+# Every request is counted and timed under its route, unknown paths under "other"
+@app.middleware("http")
+async def observe(request: Request, call_next):
+    start = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        endpoint = route.path if route else "other"
+        REQUESTS.labels(endpoint, str(status)).inc()
+        DURATION.labels(endpoint).observe(time.perf_counter() - start)
+
+
+@app.get("/livez")
+def livez() -> dict:
+    return {"status": "alive"}
 
 
 @app.get("/health")
@@ -59,12 +115,23 @@ def health() -> dict:
     return {"status": "ok", "model_version": serving["version"]}
 
 
+@app.get("/metrics")
+def metrics() -> Response:
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 @app.post("/predict")
-def predict(reading: MachineReading) -> Prediction:
-    row = pd.DataFrame([reading.to_model_row()], columns=FEATURE_COLUMNS)
-    probability = float(serving["model"].predict_proba(row)[0, 1])
-    return Prediction(
-        failure=probability > 0.5,
-        failure_probability=probability,
-        model_version=serving["version"],
-    )
+def predict(comments: conlist(Comment, min_length=1, max_length=MAX_COMMENTS)) -> Predictions:
+    texts = [comment.text for comment in comments]
+    # One model call: the cut-off chosen in training is applied here, as predict() would do
+    probabilities = serving["model"].predict_proba(pd.DataFrame({"text": texts}))[:, 1]
+
+    predictions = []
+    for text, probability in zip(texts, probabilities, strict=True):
+        toxic = bool(probability >= serving["threshold"])
+        # Only lengths and probabilities are kept, never the text
+        TEXT_LENGTH.observe(len(text))
+        PROBABILITY.observe(probability)
+        PREDICTIONS.labels("toxic" if toxic else "ok").inc()
+        predictions.append(Prediction(toxic=toxic, probability=round(float(probability), 4)))
+    return Predictions(model_version=serving["version"], predictions=predictions)

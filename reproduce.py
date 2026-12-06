@@ -9,9 +9,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent
 PARAMS_FILE = ROOT / "params.yaml"
-RAW_DVC_FILE = ROOT / "data/raw/ai4i2020.csv.dvc"
+RAW_DVC_FILE = ROOT / "data/raw.dvc"
 RUN_ID_FILE = ROOT / "models/run_id.txt"
-COMPARED_METRICS = ["eval/accuracy", "eval/precision", "eval/recall", "eval/f1"]
 
 
 def sh(*cmd: str) -> None:
@@ -48,9 +47,10 @@ def raw_data_md5() -> str:
     return yaml.safe_load(RAW_DVC_FILE.read_text())["outs"][0]["md5"]
 
 
+# Every test metric of the original run is compared
 def compare(original: dict[str, float], reproduced: dict[str, float], tolerance: float) -> bool:
     ok = True
-    for name in COMPARED_METRICS:
+    for name in sorted(name for name in original if name.startswith("eval/")):
         delta = abs(reproduced[name] - original[name])
         ok &= delta <= tolerance
         print(f"{name}: original={original[name]:.4f} reproduced={reproduced[name]:.4f} delta={delta:.4f}")
