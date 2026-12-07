@@ -58,7 +58,7 @@ spec:
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /livez
+              path: /health
               port: http
             periodSeconds: 10
           resources:

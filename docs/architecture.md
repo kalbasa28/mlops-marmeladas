@@ -22,7 +22,7 @@ flowchart LR
     gcs[("Cloud Storage<br/>DVC remote")]
 
     subgraph kind["kind cluster mlops"]
-        subgraph ns["namespace mlops: admission policy, NetworkPolicy"]
+        subgraph ns["namespace mlops: Pod Security restricted, NetworkPolicy"]
             apisvc["Service api<br/>NodePort 30800"] --> api["API pods<br/>2 to 6 replicas"]
             hpa[HPA] -.->|scales| api
             job["Job train<br/>fetch-data, then the pipeline"]
@@ -60,12 +60,12 @@ flowchart LR
 | Quality gate | `src/gate.py`, `params.yaml: gate` | Stops CI and `promote.py` when F1 or ROC AUC is too low or the false positive rate on identity mentions is too high |
 | Approval | `src/promote.py` | Moves `@champion` only with `--approved-by`; the name and the time stay on the version |
 | Training Job | `k8s/train-job.yaml`, `docker/Dockerfile` | Trains inside the cluster from a pinned image; downloads the data itself, needs no credentials |
-| Inference API | `src/api.py`, `k8s/api.yaml`, `docker/api.Dockerfile` | FastAPI; loads the champion from the registry at start; `/predict`, `/health`, `/livez`, `/metrics`; keeps no comment text |
+| Inference API | `src/api.py`, `k8s/api.yaml`, `docker/api.Dockerfile` | FastAPI; loads the champion from the registry at start; `/predict`, `/health`, `/metrics`; keeps no comment text |
 | Autoscaling | `k8s/hpa.yaml`, `k8s/metrics-server/` | 2 to 6 API replicas at 70% of the requested CPU |
 | Monitoring | `k8s/monitoring/` | Prometheus scrapes the API, Grafana shows the dashboard, four alerts go to Alertmanager and link to `docs/runbook.md` |
 | Drift | `src/drift.py`, `simulate_drift.py` | Evidently report of a batch against the training data, scored by `@champion`, logged to MLflow |
 | Self-healing loop | `src/heal.py` | Drift, retrain, gate, then a stop until a person approves |
-| Security | `k8s/policy/`, the `securityContext` of every workload | Non-root pods, no `:latest` images, only MLflow reaches PostgreSQL, Secrets created by hand and never in Git, Trivy in CI |
+| Security | `k8s/namespace.yaml`, `k8s/policy/`, the `securityContext` of every workload | Non-root pods, only MLflow reaches PostgreSQL, Secrets created by hand and never in Git, Trivy in CI |
 | CI/CD | `.github/workflows/ci-cd.yml` | Lint, tests, retrain and gate, image build, end-to-end test, Trivy, publish, pin of the new tags in `k8s/` |
 
 ## Ports
@@ -98,5 +98,5 @@ Rollback is step 3 with the previous version, then the restart.
   all use the same one.
 - The Job downloads its data from the public source and checks sha256, so the cluster holds no cloud key.
 - The API never stores or logs a comment. Monitoring and drift use only lengths, probabilities and labels.
-- The admission policy is a native ValidatingAdmissionPolicy: Kubernetes checks it itself, with nothing extra to
-  install.
+- The pod rules are Kubernetes' own Pod Security Standard `restricted`, turned on with two labels on the namespace:
+  nothing extra to install or write.

@@ -1,6 +1,6 @@
-# Toxic Comment Detection Pipeline - Requirements v2.4
+# Toxic Comment Detection Pipeline - Requirements v2.5
 
-Date: 2026-12-06 | Authors: kalbasa28, lukasja111
+Date: 2026-12-07 | Authors: kalbasa28, lukasja111, nojusbuc
 
 ## 1. Problem
 
@@ -58,7 +58,7 @@ so moderators read the likely toxic ones first. A person still decides what is r
 | FR-16 | Monitoring: Prometheus scrapes the API's `/metrics`; a Grafana dashboard shows request rate, p50/p95/p99 latency, share of 5xx answers, share of comments predicted toxic, comment length, predicted probability, replicas and the served version; four alerts (`ToxicityApiHighLatencyP95`, `ToxicityApiHighErrorRate`, `ToxicityPredictionShift`, `ToxicityApiDown`) link to a runbook | Must |
 | FR-17 | Drift: `python src/drift.py` compares a batch of comments with the training split on text length, word count, share of capitals, predicted probability and predicted label, writes an Evidently report (HTML and JSON) and logs it to MLflow. With `MLFLOW_TRACKING_URI` set it scores with `toxicity@champion` and the run records `scored_by_version` and `scored_by_run`, otherwise with `models/model.pkl`; `simulate_drift.py` builds a shifted batch and can send it to the API | Must |
 | FR-18 | Autoscaling: a HorizontalPodAutoscaler keeps 2 to 6 API replicas at 70% of the requested CPU | Must |
-| FR-19 | Security: in the namespace `mlops` an admission policy refuses pods that do not run as non-root and images without a fixed tag or digest; a NetworkPolicy lets only MLflow reach PostgreSQL; every workload drops all Linux capabilities and forbids privilege escalation | Must |
+| FR-19 | Security: the namespace `mlops` enforces the Pod Security Standard `restricted`, so pods that could run as root, escalate privileges or keep extra capabilities are refused; a NetworkPolicy lets only MLflow reach PostgreSQL; every workload drops all Linux capabilities and forbids privilege escalation | Must |
 | FR-20 | Self-healing loop: `python src/heal.py check --batch <file>` runs the drift report on a batch and, when at least half of the compared columns drifted, retrains (`dvc repro --force`), runs the quality gate and leaves the new version waiting; `python src/heal.py approve --approved-by <name>` promotes it and restarts the API. Every step is one JSON line in `reports/heal-audit.jsonl` | Should |
 
 ## 3. Non-functional requirements
@@ -117,7 +117,7 @@ measured after the first push.
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-20 | Isolation      | Unit tests need no data, model or MLflow server, so they run on any fresh CI runner | 0 network calls; no DVC pull before `pytest`; tests that need the real data or model skip | The `test` job installs only pip packages and runs `pytest` | Without data or model: 43 passed, 10 skipped (the alert rule test needs `promtool`, which the `test` job installs); the same in CI run 47677660575 |
+| NFR-20 | Isolation      | Unit tests need no data, model or MLflow server, so they run on any fresh CI runner | 0 network calls; no DVC pull before `pytest`; tests that need the real data or model skip | The `test` job installs only pip packages and runs `pytest` | Without data or model: 42 passed, 10 skipped (2026-12-07, local); *CI run* |
 | NFR-21 | Feedback speed | A broken commit is reported quickly             | `lint` and `test` jobs each <= 3 min  | Job duration on the GitHub Actions run page         | `lint` 8 s, `test` 1 min 38 s (CI run 47677660575) |
 
 ### 3.7 CD and quality gate
@@ -132,7 +132,7 @@ measured after the first push.
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-26 | Alerting       | Every alert fires when its fault happens        | Each of the 4 alerts reaches `Firing` within 5 min of causing its fault on purpose | Alertmanager UI while the fault runs; `tests/test_alert_rules.py` (`promtool test rules`) | 3 of 4 on the cluster. `ToxicityApiDown`: 99 s after scaling the API to 0. `ToxicityPredictionShift`: 207 s after `simulate_drift.py --url` started. `ToxicityApiHighLatencyP95`: 153 s into a load on pods cut to a tenth of a CPU core. `ToxicityApiHighErrorRate`: not fired, the API gave no 5xx answer even then. All 4 in the rule unit test: each fires on made-up series and stays quiet on normal traffic and on probes alone |
+| NFR-26 | Alerting       | Every alert fires when its fault happens        | Each of the 4 alerts reaches `Firing` within 5 min of causing its fault on purpose | Alertmanager UI while the fault runs | 3 of 4 on the cluster. `ToxicityApiDown`: 99 s after scaling the API to 0. `ToxicityPredictionShift`: 207 s after `simulate_drift.py --url` started. `ToxicityApiHighLatencyP95`: 153 s into a load on pods cut to a tenth of a CPU core. `ToxicityApiHighErrorRate`: not fired, the API gave no 5xx answer even then |
 | NFR-27 | Drift          | A shifted batch of comments is reported, a normal one is not | Shifted batch: >= 3 of 5 columns drifted; plain test sample: 0 of 5 | `simulate_drift.py`, then `src/drift.py` on both batches | Shifted (half toxic, 120 characters, capitals): 5 of 5; plain: 0 of 5 |
 | NFR-28 | Privacy        | No comment text leaves the request              | 0 comment texts in metrics, logs and drift reports | `tests/test_api.py::test_metrics_count_predictions_but_never_keep_the_text`; drift reports hold only derived columns | Test passes |
 
@@ -141,7 +141,7 @@ measured after the first push.
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
 | NFR-29 | Scalability    | Load adds replicas, and they go away afterwards | >= 3 replicas within 3 min of sustained load; back to 2 within 5 min after it stops | `load_test.py --concurrency 8 --duration 120` against the NodePort; `kubectl get hpa -n mlops -w` | 3 replicas after 40 s of load, 6 after 43 s (116,184 requests, 0 errors); back to 2 replicas 148 s after it stopped |
-| NFR-30 | Admission      | Unsafe pods never start in `mlops`              | A root pod and a `:latest` image are both refused; every project workload is admitted | `kubectl run` with each, then `kubectl apply` of the project manifests | Refused: a root pod, a `:latest` image, an image without a tag, a Deployment running as root, a container that sets `runAsNonRoot: false` under a pod that sets `true` (also as an init container or in a Deployment). Admitted: every project workload |
+| NFR-30 | Admission      | Unsafe pods never start in `mlops`              | A root pod is refused; every project workload is admitted without warnings | `kubectl run` of a root pod, then `kubectl apply` of the project manifests | 2026-12-07, fresh kind cluster: refused a plain `kubectl run` pod and a pod that sets everything else but runs as uid 0 (`runAsNonRoot != true`, `runAsUser=0`). A Deployment running as root is accepted with a warning but gets 0 pods (`FailedCreate`). Admitted without warnings: PostgreSQL, MLflow, the API and the training Job (server dry run). Not refused any more: a `:latest` image |
 | NFR-31 | Network        | Only MLflow reaches the database                | A probe pod in `mlops` cannot open `postgres:5432`; MLflow still works | `nc -z -w 3 postgres 5432` from a probe pod | Probe pod: `postgres:5432` blocked, `mlflow:5000` open; MLflow still logs runs |
 | NFR-32 | Vulnerabilities | No image ships with a fixable critical vulnerability | 0 fixable CRITICAL findings in both images | Trivy gate in the `build` job | 0 in both images on amd64 and arm64 (CI run 47677660575); 47 HIGH, none with a fix |
 
@@ -171,7 +171,7 @@ measured after the first push.
 | NFR-20, NFR-21 | `pytest` | `lint`, `test` | Actions run page |
 | NFR-22, NFR-23 | Red and green pushes | `pipeline`, `build`, `deploy` | Actions run pages; GHCR tags; bot commits |
 | NFR-24 | `promote.py` + `kubectl rollout restart` | | `/health` before and after |
-| NFR-26 | `prometheus-rules.yaml`; the fault for each alert; `tests/test_alert_rules.py` | `test` | Alertmanager; Grafana; test result |
+| NFR-26 | `prometheus-rules.yaml`; the fault for each alert | | Alertmanager; Grafana |
 | NFR-27 | `simulate_drift.py`; `src/drift.py` | | `reports/*.html`, `*.json`; MLflow experiment `toxicity-drift` |
 | NFR-28 | `tests/test_api.py` | `test` | Test result |
 | NFR-30, NFR-31 | `kubectl run` probes | | Refusal and timeout messages |
@@ -197,3 +197,4 @@ measured after the first push.
 | 2.2     | 2026-12-06 | lukasja111 | Review pass: every measured value checked again against the cluster and a fresh retrain. CI downloads the raw data with `src/fetch_data.py` and no longer reads the bucket. The self-healing loop logs and counts a failed retrain. The data version and tracking values name the cluster runs. |
 | 2.3     | 2026-12-06 | lukasja111 | Outside review: the admission policy checks each container's own `runAsNonRoot` (NFR-30); the error share counts only `/predict`, and a `promtool` unit test of all 4 alerts runs in CI (NFR-26); drift reports are scored by `@champion` (FR-17); `model_size_mb` is the size of the logged model (NFR-14); the identity slice also counts plurals and "jew", and NFR-25 is reworded to match its KPI; the load balancer and data transfer are in the cost estimate (NFR-34). |
 | 2.4     | 2026-12-06 | lukasja111 | First green CI run on the team repo (47677660575, branch `dev`, commit `8f4dc3f`): NFR-15, NFR-20, NFR-21 and NFR-32 measured, NFR-23 up to the build. The end-to-end step runs pytest with `--noconftest`. |
+| 2.5     | 2026-12-07 | nojusbuc | Simplifications: the namespace enforces the Pod Security Standard `restricted` instead of a CEL admission policy (FR-19, NFR-30, measured again; `:latest` images are no longer refused); the `promtool` unit test of the alert rules and its CI step are removed (NFR-26); the API has no `/livez`, its liveness probe uses `/health` (NFR-20 test count). |

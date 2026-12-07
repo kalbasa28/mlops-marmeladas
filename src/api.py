@@ -105,11 +105,6 @@ async def observe(request: Request, call_next):
         DURATION.labels(endpoint).observe(time.perf_counter() - start)
 
 
-@app.get("/livez")
-def livez() -> dict:
-    return {"status": "alive"}
-
-
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "model_version": serving["version"]}

@@ -74,7 +74,7 @@ How the Autopilot sum is built:
 
 | Option | Setup | Running it | Catch |
 |--------|-------|------------|-------|
-| Cloud Run | Low: one service | Low | Only the API fits. MLflow, the registry and monitoring need another home, and the HPA, NetworkPolicy and admission policy do not carry over. Scaled to zero, the first request after a pause waits for the container and the model load, which breaks the latency requirement |
+| Cloud Run | Low: one service | Low | Only the API fits. MLflow, the registry and monitoring need another home, and the HPA, NetworkPolicy and Pod Security settings do not carry over. Scaled to zero, the first request after a pause waits for the container and the model load, which breaks the latency requirement |
 | GKE Autopilot | Medium: a cluster, the same `kubectl apply` | Low: Google runs the nodes | Pods are billed by their requests, so every pod of the monitoring chart needs explicit requests. The load balancer in front of the API alone costs 18.25 a month |
 | VM with kind | Medium: a VM, then the README from step 1 | High: the team patches the VM and the cluster | One machine, so no node failure is survived; the most expensive option at this size |
 

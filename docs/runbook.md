@@ -29,8 +29,7 @@ kubectl -n mlops logs deploy/api --tail=50
 
 ## Alerts
 
-The rules are in `k8s/monitoring/prometheus-rules.yaml`. `tests/test_alert_rules.py` checks with `promtool` that
-each one fires on made-up series and stays quiet on normal traffic.
+The rules are in `k8s/monitoring/prometheus-rules.yaml`. Each section below shows how the alert was fired on purpose.
 
 | Alert | Fires when | Severity |
 |-------|------------|----------|
@@ -98,8 +97,8 @@ curl 127.0.0.1:8000/health
 **Escalation.** At once, it is critical: the owner of the API. If the model is the cause, the owner of the model too.
 
 **How it was tested.** It was not fired on the cluster. The API gave no 5xx answer in any test, also not with the
-pods cut to a tenth of a CPU core. The rule is tested with `promtool` instead: 1 failed answer in 80 `/predict`
-answers a minute fires it, although the probes add 44 answers a minute; probes alone fire nothing.
+pods cut to a tenth of a CPU core. Its expression has the same form as the dashboard panel "Share of 5xx answers",
+which shows 0 during normal traffic.
 
 ### ToxicityPredictionShift
 

@@ -124,6 +124,20 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/predict -ContentType '
   {"text": "You are a stupid idiot."}, {"text": "Thank you, this article was very helpful."}]'
 ```
 
+Monitoring: install Helm with `winget install Helm.Helm`. Only the Grafana password command differs; the `helm` and
+`kubectl apply -k` commands work unchanged.
+
+```powershell
+kubectl create namespace monitoring
+$bytes = New-Object byte[] 16
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$grafanaPassword = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+kubectl create secret generic grafana-admin -n monitoring `
+  --from-literal=admin-user=admin `
+  --from-literal=admin-password=$grafanaPassword
+Remove-Variable grafanaPassword, bytes
+```
+
 ## 13. CI/CD
 
 The deploy and rollback commands work unchanged; use `curl.exe` instead of `curl`.

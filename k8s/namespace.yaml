@@ -3,4 +3,6 @@ kind: Namespace
 metadata:
   name: mlops
   labels:
-    policy: enforced
+    # Kubernetes' built-in Pod Security Standard "restricted": no root, no privilege escalation, no extra capabilities
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

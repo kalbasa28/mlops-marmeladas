@@ -8,8 +8,7 @@ With `MODEL_URI` set to a folder instead of a `models:/` address, it serves an e
 
 | Method | Path       | Response |
 |--------|------------|----------|
-| GET    | `/health`  | `{"status": "ok", "model_version": "1"}` (readiness probe) |
-| GET    | `/livez`   | `{"status": "alive"}` (liveness probe) |
+| GET    | `/health`  | `{"status": "ok", "model_version": "1"}` (readiness and liveness probe) |
 | GET    | `/metrics` | Prometheus metrics, see below |
 | POST   | `/predict` | `{"model_version": "1", "predictions": [{"toxic": true, "probability": 1.0}, {"toxic": false, "probability": 0.0268}]}` |
 

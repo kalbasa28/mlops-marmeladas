@@ -3,7 +3,7 @@
 Repo URL: https://github.com/kalbasa28/mlops-marmeladas
 
 Documents: [requirements](docs/requirements.md), [architecture](docs/architecture.md), [runbook](docs/runbook.md),
-[threat model](docs/threat-model.md), [images](docs/docker-image.md), [inference API](docs/inference-api.md),
+[threat model](docs/threat-model.md), [model card](docs/model-card.md), [images](docs/docker-image.md), [inference API](docs/inference-api.md),
 [cost analysis](docs/cost-analysis.md). Earlier predictive maintenance work: [U1 report](docs/u1-report.md),
 [U2 report](docs/u2-report.md).
 
@@ -84,9 +84,10 @@ The last command waits until MLflow answers and prints `OK`. The Service can lag
 - The MLflow server image is built locally and loaded into kind (`kind load`). It is not pulled from a registry.
 - `k8s/kind-config.yaml` pins the node image (Kubernetes 1.35.0) and maps the NodePorts to `127.0.0.1`: MLflow 5001,
   API 8000, Grafana 3030, Prometheus 9090, Alertmanager 9093.
-- `k8s/policy/` holds the admission policy for the namespace `mlops` (pods must run as non-root, images need a fixed
-  tag or digest) and a NetworkPolicy that lets only MLflow reach PostgreSQL. `k8s/metrics-server` installs the
-  metrics server the autoscaler reads CPU from.
+- `k8s/namespace.yaml` turns on Kubernetes' built-in Pod Security Standard `restricted` for the namespace `mlops`:
+  pods that could run as root, escalate privileges or keep extra Linux capabilities are refused. `k8s/policy/` holds
+  a NetworkPolicy that lets only MLflow reach PostgreSQL. `k8s/metrics-server` installs the metrics server the
+  autoscaler reads CPU from.
 - `k8s/mlflow-config.yaml` is the ConfigMap `mlflow-config` with the in-cluster MLflow address (`http://mlflow:5000`) and
   experiment name. The training Job and the inference API read it with `envFrom`; neither manifest contains the URI.
 - The PostgreSQL password is random and exists only in the Secret, never in Git. To read it:
@@ -328,6 +329,32 @@ metrics; no comment text is stored or exported. Interactive docs: <http://127.0.
 
 Endpoints, load test results (p95, throughput), the restart test and model size: [`docs/inference-api.md`](docs/inference-api.md).
 
+### Monitoring: Prometheus, Grafana, alerts
+
+Prometheus, Grafana and Alertmanager come from the Helm chart `kube-prometheus-stack`, installed into the namespace
+`monitoring` with the settings in `k8s/monitoring/values.yaml`. Needs [Helm](https://helm.sh) (`brew install helm`)
+and the API from above.
+
+```bash
+kubectl create namespace monitoring
+kubectl create secret generic grafana-admin -n monitoring \
+  --from-literal=admin-user=admin \
+  --from-literal=admin-password="$(openssl rand -hex 16)"
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install prometheus prometheus-community/kube-prometheus-stack --version 94.5.0 \
+  -n monitoring -f k8s/monitoring/values.yaml --wait --timeout 10m
+kubectl apply -k k8s/monitoring
+```
+
+- The release must be called `prometheus`: Prometheus only picks up rules and scrape targets with the label
+  `release: prometheus`.
+- `kubectl apply -k k8s/monitoring` adds the scrape target for the API (`servicemonitor.yaml`), the four alerts
+  (`prometheus-rules.yaml`) and the Grafana dashboard "Toxicity API" (`dashboard.json`).
+- Grafana: <http://127.0.0.1:3030>, user `admin`, password:
+  `kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d`.
+  Prometheus: <http://127.0.0.1:9090/alerts>. Alertmanager: <http://127.0.0.1:9093>.
+- What each alert means and how to fire it on purpose: [`docs/runbook.md`](docs/runbook.md).
+
 ## 13. CI/CD: quality gate, deploy, rollback
 
 Every push to `main` and every pull request runs `.github/workflows/ci-cd.yml`. A pull request stops after `build`:
@@ -335,7 +362,7 @@ images are pushed and pinned only from `main`.
 
 | Job | What it does | Stops the chain when |
 |---|---|---|
-| `lint`, `test` | `ruff check`, `ruff format --check`, `pytest` (with `promtool` for the alert rule tests) | a lint error, an unformatted file, a failing test |
+| `lint`, `test` | `ruff check`, `ruff format --check`, `pytest` | a lint error, an unformatted file, a failing test |
 | `pipeline` | `python src/fetch_data.py` (the raw parquet files from Hugging Face at the pinned revision, sha256 checked), `dvc repro --force` against a throwaway MLflow (`sqlite:///ci-mlflow.db` on the runner), `python src/gate.py`, the data contract and model quality tests on the new splits and model, then the model is exported as an artifact | test F1 or ROC AUC in `metrics.json` is below `gate.min_f1` / `gate.min_roc_auc` in `params.yaml`, or `fpr_identity` is above `gate.max_fpr_identity`; a data contract or model behaviour test fails |
 | `build`, `publish` | training and API images, amd64 + arm64, smoke test, end-to-end test (the API image serves the exported model, `tests/test_e2e.py` calls it over HTTP), Trivy, push as `sha-<commit>` | a failed smoke or end-to-end test, or a fixable CRITICAL vulnerability |
 | `deploy` | `github-actions[bot]` commits the new `sha-<commit>` tags into `k8s/train-job.yaml` and `k8s/api.yaml` | |
