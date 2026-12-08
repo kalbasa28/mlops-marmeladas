@@ -5,4 +5,4 @@ metadata:
   namespace: mlops
 data:
   MLFLOW_TRACKING_URI: http://mlflow:5000
-  MLFLOW_EXPERIMENT_NAME: predictive-maintenance
+  MLFLOW_EXPERIMENT_NAME: toxicity

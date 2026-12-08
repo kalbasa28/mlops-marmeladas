@@ -2,8 +2,25 @@ kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
+    image: kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
     extraPortMappings:
       - containerPort: 30500
         hostPort: 5001
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30800
+        hostPort: 8000
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30300
+        hostPort: 3030
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30900
+        hostPort: 9090
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30903
+        hostPort: 9093
         listenAddress: 127.0.0.1
         protocol: TCP

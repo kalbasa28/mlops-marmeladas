@@ -27,17 +27,25 @@ spec:
         app: mlflow
     spec:
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: mlflow
           image: mlflow-server:3.17.1-pg
           ports:
             - containerPort: 5000
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
           env:
             - name: DB_USER
               valueFrom:
                 secretKeyRef: {name: postgres-credentials, key: username}
-            - name: DB_PASSWORD
+            - name: PGPASSWORD
               valueFrom:
                 secretKeyRef: {name: postgres-credentials, key: password}
           command: ["mlflow", "server"]
@@ -49,7 +57,7 @@ spec:
             - --workers
             - "1"
             - --backend-store-uri
-            - postgresql+psycopg2://$(DB_USER):$(DB_PASSWORD)@postgres:5432/mlflow
+            - postgresql+psycopg2://$(DB_USER)@postgres:5432/mlflow
             - --artifacts-destination
             - /mlflow/artifacts
             - --allowed-hosts

@@ -1,0 +1,18 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: api
+  namespace: mlops
+  labels:
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app: api
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      # Keep the API's own `endpoint` label (/predict, /health); without this Prometheus
+      # overwrites it with the port name and the rules and the dashboard match nothing
+      honorLabels: true

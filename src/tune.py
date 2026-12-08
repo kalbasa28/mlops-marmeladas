@@ -2,28 +2,22 @@ import os
 import sys
 
 import mlflow
-import numpy as np
+import optuna
 import pandas as pd
 import yaml
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import GridSearchCV, StratifiedKFold
+from sklearn.metrics import f1_score
 
-from train import PARAMS_FILE, TARGET, TRAIN, dvc_raw_md5, git_commit
+from train import PARAMS_FILE, TARGET, TRAIN, VAL, cutoff, dvc_raw_md5, git_commit, pipeline
 
-PARAM_GRID = {
-    "n_estimators": [100, 200, 300],
-    "max_depth": [None, 8, 12],
-    "class_weight": [None, "balanced"],
-}
-MIN_PRECISION = 0.30
-CV_FOLDS = 5
+# Searched parameters
+SEARCHED = ("C", "ngram_max", "min_df", "max_features")
 
 
-def highest_recall_above_precision_floor(cv_results: dict) -> int:
-    recall = np.array(cv_results["mean_test_recall"])
-    precision = np.array(cv_results["mean_test_precision"])
-    recall[precision < MIN_PRECISION] = -1
-    return int(recall.argmax())
+# Float on a log scale, integer by steps
+def suggest(trial: optuna.Trial, key: str, low: float, high: float) -> float:
+    if isinstance(low, float):
+        return trial.suggest_float(key, low, high, log=True)
+    return trial.suggest_int(key, low, high)
 
 
 def main() -> None:
@@ -31,50 +25,47 @@ def main() -> None:
         sys.exit("MLFLOW_TRACKING_URI is not set, e.g. export MLFLOW_TRACKING_URI=http://127.0.0.1:5001")
 
     with open(PARAMS_FILE) as f:
-        seed = yaml.safe_load(f)["train"]["random_seed"]
+        all_params = yaml.safe_load(f)
+    params, space = all_params["train"], all_params["tune"]
 
-    train = pd.read_csv(TRAIN)
-    x_train, y_train = train.drop(columns=TARGET), train[TARGET]
+    train = pd.read_parquet(TRAIN)
+    val = pd.read_parquet(VAL)
 
-    search = GridSearchCV(
-        RandomForestClassifier(random_state=seed),
-        PARAM_GRID,
-        scoring=["recall", "precision"],
-        refit=highest_recall_above_precision_floor,
-        cv=StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=seed),
-        n_jobs=-1,
-    )
+    # One fit per trial, validation F1
+    def objective(trial: optuna.Trial) -> float:
+        candidate = params | {key: suggest(trial, key, *space[key]) for key in SEARCHED}
+        with mlflow.start_run(run_name=f"trial-{trial.number:02d}", nested=True):
+            mlflow.log_params({key: candidate[key] for key in SEARCHED})
+            model = pipeline(candidate).fit(train[["text"]], train[TARGET])
+            probabilities = model.predict_proba(val[["text"]])[:, 1]
+            threshold = cutoff(val[TARGET], probabilities)
+            val_f1 = f1_score(val[TARGET], probabilities >= threshold)
+            mlflow.log_metrics({"val_f1": val_f1, "threshold": threshold})
+        mlflow.log_metric("trial/val_f1", val_f1, step=trial.number)
+        return val_f1
 
-    mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", "predictive-maintenance"))
+    mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", "toxicity"))
     mlflow.set_system_metrics_sampling_interval(1)
-    mlflow.sklearn.autolog(max_tuning_runs=None, log_models=False)
 
-    with mlflow.start_run(run_name="hpo-grid", log_system_metrics=True):
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=params["random_seed"]))
+    # params.yaml as the first trial
+    study.enqueue_trial({key: params[key] for key in SEARCHED})
+
+    with mlflow.start_run(run_name=f"hpo-optuna-{space['n_trials']}", log_system_metrics=True):
         mlflow.set_tags(
             {
                 "git_commit": git_commit(),
                 "dvc_raw_md5": dvc_raw_md5(),
-                "seed": seed,
+                "seed": params["random_seed"],
                 "run_type": "hpo",
             }
         )
-        search.fit(x_train, y_train)
+        study.optimize(objective, n_trials=space["n_trials"])
+        mlflow.log_metric("best_val_f1", study.best_value)
 
-        results = search.cv_results_
-        for trial in range(len(results["params"])):
-            mlflow.log_metrics(
-                {
-                    "trial/cv_recall": results["mean_test_recall"][trial],
-                    "trial/cv_precision": results["mean_test_precision"][trial],
-                },
-                step=trial,
-            )
-
-    best = search.best_index_
-    print(f"best: {search.best_params_}")
-    print(
-        f"  cv recall {results['mean_test_recall'][best]:.3f}, cv precision {results['mean_test_precision'][best]:.3f}"
-    )
+    print(f"best: {study.best_params}")
+    print(f"  validation F1 {study.best_value:.4f}")
 
 
 if __name__ == "__main__":

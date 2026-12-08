@@ -1,11 +1,19 @@
 prepare:
-  test_size: 0.2
-  random_seed: 42
+  sample_rows: 500000
+  random_seed: 133707331
 train:
-  n_estimators: 200
-  max_depth: 8
-  class_weight: balanced
-  random_seed: 42
+  C: 1.05
+  ngram_max: 1
+  min_df: 16
+  max_features: 21396
+  random_seed: 133707331
+tune:
+  n_trials: 10
+  C: [0.1, 10.0]
+  ngram_max: [1, 2]
+  min_df: [2, 20]
+  max_features: [5000, 30000]
 gate:
-  min_recall: 0.70
-  min_precision: 0.30
+  min_f1: 0.60
+  min_roc_auc: 0.93
+  max_fpr_identity: 0.35

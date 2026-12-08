@@ -8,16 +8,22 @@ import mlflow.sklearn
 import pandas as pd
 import yaml
 from mlflow.data.pandas_dataset import from_pandas
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.compose import ColumnTransformer
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import precision_recall_curve
+from sklearn.model_selection import FixedThresholdClassifier
+from sklearn.pipeline import Pipeline
 
 from metrics import compute_metrics
 
 PARAMS_FILE = os.environ.get("PARAMS_FILE", "params.yaml")
-RAW_DVC_FILE = "data/raw/ai4i2020.csv.dvc"
-TRAIN = "data/processed/train.csv"
-TARGET = "Machine failure"
-SKOPS_TRUSTED_TYPES = ["sklearn.tree._tree.Tree"]
-REGISTERED_MODEL_NAME = "predictive-maintenance"
+RAW_DVC_FILE = "data/raw.dvc"
+TRAIN = "data/processed/train.parquet"
+VAL = "data/processed/val.parquet"
+TARGET = "target"
+MODEL = "models/model.pkl"
+REGISTERED_MODEL_NAME = "toxicity"
 
 
 def git_commit() -> str:
@@ -33,6 +39,42 @@ def flatten_params(all_params: dict) -> dict:
     return {f"{section}.{key}": value for section, values in all_params.items() for key, value in values.items()}
 
 
+# TF-IDF, logistic regression, stored cut-off
+def pipeline(params: dict) -> Pipeline:
+    tfidf = TfidfVectorizer(
+        ngram_range=(1, params["ngram_max"]),
+        min_df=params["min_df"],
+        max_features=params["max_features"],
+        sublinear_tf=True,
+    )
+    classifier = LogisticRegression(
+        C=params["C"],
+        class_weight="balanced",
+        solver="liblinear",
+        random_state=params["random_seed"],
+    )
+    return Pipeline(
+        [
+            ("features", ColumnTransformer([("tfidf", tfidf, "text")])),
+            ("classifier", FixedThresholdClassifier(classifier)),
+        ]
+    )
+
+
+# Cut-off with the best validation F1
+def cutoff(y_true, probabilities) -> float:
+    precision, recall, thresholds = precision_recall_curve(y_true, probabilities)
+    f1 = 2 * precision * recall / (precision + recall + 1e-12)
+    return round(float(thresholds[f1[:-1].argmax()]), 2)
+
+
+def fit(params: dict, train: pd.DataFrame, val: pd.DataFrame) -> tuple[Pipeline, float]:
+    model = pipeline(params).fit(train[["text"]], train[TARGET])
+    threshold = cutoff(val[TARGET], model.predict_proba(val[["text"]])[:, 1])
+    model.set_params(classifier__threshold=threshold)
+    return model, threshold
+
+
 def main() -> None:
     if "MLFLOW_TRACKING_URI" not in os.environ:
         sys.exit("MLFLOW_TRACKING_URI is not set, e.g. export MLFLOW_TRACKING_URI=http://127.0.0.1:5001")
@@ -41,11 +83,11 @@ def main() -> None:
         all_params = yaml.safe_load(f)
     params = all_params["train"]
 
-    train = pd.read_csv(TRAIN)
-    x_train, y_train = train.drop(columns=TARGET), train[TARGET]
+    train = pd.read_parquet(TRAIN)
+    val = pd.read_parquet(VAL)
 
-    mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", "predictive-maintenance"))
-    run_name = f"rf-n{params['n_estimators']}-d{params['max_depth']}-cw{params['class_weight']}"
+    mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", "toxicity"))
+    run_name = f"tfidf-lr-C{params['C']}-n{params['ngram_max']}-f{params['max_features']}"
 
     mlflow.set_system_metrics_sampling_interval(1)
     with mlflow.start_run(run_name=run_name, log_system_metrics=True) as run:
@@ -54,43 +96,44 @@ def main() -> None:
             {
                 "git_commit": git_commit(),
                 "dvc_raw_md5": dvc_raw_md5(),
-                "model_family": "RandomForestClassifier",
+                "model_family": "TfidfVectorizer+LogisticRegression",
                 "seed.prepare": all_params["prepare"]["random_seed"],
                 "seed.train": params["random_seed"],
                 "params_file": PARAMS_FILE,
             }
         )
-        mlflow.log_input(
-            from_pandas(train, source=TRAIN, targets=TARGET, name="train"),
-            context="training",
-        )
+        mlflow.log_input(from_pandas(train, source=TRAIN, targets=TARGET, name="train"), context="training")
+        mlflow.log_input(from_pandas(val, source=VAL, targets=TARGET, name="val"), context="validation")
 
-        model = RandomForestClassifier(
-            n_estimators=params["n_estimators"],
-            max_depth=params["max_depth"],
-            class_weight=params["class_weight"],
-            random_state=params["random_seed"],
-        )
-        model.fit(x_train, y_train)
+        model, threshold = fit(params, train, val)
+
+        # Train metrics at the same cut-off
+        scores = model.predict_proba(train[["text"]])[:, 1]
         train_metrics = {
-            f"train/{name}": value for name, value in compute_metrics(y_train, model.predict(x_train)).items()
+            f"train/{name}": value
+            for name, value in compute_metrics(train[TARGET], (scores >= threshold).astype(int), scores).items()
         }
 
         info = mlflow.sklearn.log_model(
             model,
             name="model",
-            input_example=x_train.head(3),
-            skops_trusted_types=SKOPS_TRUSTED_TYPES,
+            input_example=train[["text"]].head(3),
             registered_model_name=REGISTERED_MODEL_NAME,
         )
-        mlflow.log_metrics(train_metrics, model_id=info.model_id)
+
+        # Logged model files, as served
+        size = sum(f.file_size or 0 for f in mlflow.MlflowClient().list_logged_model_artifacts(info.model_id))
 
         os.makedirs("models", exist_ok=True)
-        joblib.dump(model, "models/model.pkl")
+        joblib.dump(model, MODEL)
+        mlflow.log_metrics(
+            {**train_metrics, "threshold": threshold, "model_size_mb": size / 1e6},
+            model_id=info.model_id,
+        )
         with open("models/run_id.txt", "w", newline="\n") as f:
             f.write(run.info.run_id + "\n")
 
-        print(f"run_id={run.info.run_id} {train_metrics}")
+        print(f"run_id={run.info.run_id} threshold={threshold} {train_metrics}")
 
 
 if __name__ == "__main__":

@@ -3,88 +3,98 @@ stages:
   prepare:
     cmd: python src/prepare_data.py
     deps:
-    - path: data/raw/ai4i2020.csv
+    - path: data/raw
       hash: md5
-      md5: f0adaa9c5e25366c6df1cc2684479871
-      size: 522048
-    - path: src/features.py
+      md5: c2b5a9ba585e71e838d2f7edb870c799.dir
+      size: 422061071
+      nfiles: 4
+    - path: src/contract.py
       hash: md5
-      md5: 94a9de1927675fc17400ccdda19d8d5e
-      size: 203
+      md5: 807ce15bd17efd2535fb7009cac43299
+      size: 1718
     - path: src/prepare_data.py
       hash: md5
-      md5: c10857c7dd7deb15dc36864b48c6fa3d
-      size: 1231
+      md5: 845f0b510dc8f92447cd988ae2c01178
+      size: 1677
     params:
       params.yaml:
         prepare:
-          test_size: 0.2
-          random_seed: 42
+          sample_rows: 500000
+          random_seed: 133707331
     outs:
-    - path: data/processed/test.csv
+    - path: data/processed/test.parquet
       hash: md5
-      md5: c7cc60a4278a985da356bc39412dce42
-      size: 59113
-    - path: data/processed/train.csv
+      md5: ccbcce828a4f5d25c3ecd9fc2d526f14
+      size: 19541415
+    - path: data/processed/train.parquet
       hash: md5
-      md5: 55fac5eecd12b5846d4c4f208f58ffa7
-      size: 235988
+      md5: 97d2044078e2a7fc458f599ba0376030
+      size: 100679119
+    - path: data/processed/val.parquet
+      hash: md5
+      md5: a6acec1103fe0899a88f8684e96e553f
+      size: 19619349
   train:
     cmd: python src/train.py
     deps:
-    - path: data/processed/train.csv
+    - path: data/processed/train.parquet
       hash: md5
-      md5: 55fac5eecd12b5846d4c4f208f58ffa7
-      size: 235988
+      md5: 97d2044078e2a7fc458f599ba0376030
+      size: 100679119
+    - path: data/processed/val.parquet
+      hash: md5
+      md5: a6acec1103fe0899a88f8684e96e553f
+      size: 19619349
     - path: src/metrics.py
       hash: md5
-      md5: b9dc8960be88ed8835d2b75a5b53177d
-      size: 356
+      md5: 981165eab17f1e3eee6626ae33be217a
+      size: 848
     - path: src/train.py
       hash: md5
-      md5: bed4c5233fdbe3ea8d54c62961e410bf
-      size: 3247
+      md5: de182a028b186e2d59b3531dea0b3686
+      size: 4888
     params:
       params.yaml:
         train:
-          n_estimators: 200
-          max_depth: 8
-          class_weight: balanced
-          random_seed: 42
+          C: 1.05
+          ngram_max: 1
+          min_df: 16
+          max_features: 21396
+          random_seed: 133707331
     outs:
     - path: models/model.pkl
       hash: md5
-      md5: ed17e2de80d4f1f2494cfeb34ad7eadf
-      size: 2920457
+      md5: 25ed73bd45b3fa9caae84d761199e7bb
+      size: 968424
     - path: models/run_id.txt
       hash: md5
-      md5: c56f7c802ed51b20c53dbf25cc8df8e1
+      md5: 7cb416a2855390fd900f82634da32b3f
       size: 33
   evaluate:
     cmd: python src/evaluate.py
     deps:
-    - path: data/processed/test.csv
+    - path: data/processed/test.parquet
       hash: md5
-      md5: c7cc60a4278a985da356bc39412dce42
-      size: 59113
+      md5: ccbcce828a4f5d25c3ecd9fc2d526f14
+      size: 19541415
     - path: models/model.pkl
       hash: md5
-      md5: ed17e2de80d4f1f2494cfeb34ad7eadf
-      size: 2920457
+      md5: 25ed73bd45b3fa9caae84d761199e7bb
+      size: 968424
     - path: models/run_id.txt
       hash: md5
-      md5: c56f7c802ed51b20c53dbf25cc8df8e1
+      md5: 7cb416a2855390fd900f82634da32b3f
       size: 33
     - path: src/evaluate.py
       hash: md5
-      md5: 726957636c55708bd98f6e34ac7f908c
-      size: 995
+      md5: 940fb6aaab2e3034519c6a7cd6f6d4be
+      size: 2747
     - path: src/metrics.py
       hash: md5
-      md5: b9dc8960be88ed8835d2b75a5b53177d
-      size: 356
+      md5: 981165eab17f1e3eee6626ae33be217a
+      size: 848
     outs:
     - path: metrics.json
       hash: md5
-      md5: 0e26cc0502fa8986da81fc5fe74c0b63
-      size: 121
+      md5: 5cd634cfae608b077a6594990392075b
+      size: 354

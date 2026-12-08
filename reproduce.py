@@ -1,4 +1,5 @@
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -9,9 +10,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent
 PARAMS_FILE = ROOT / "params.yaml"
-RAW_DVC_FILE = ROOT / "data/raw/ai4i2020.csv.dvc"
+RAW_DVC_FILE = ROOT / "data/raw.dvc"
 RUN_ID_FILE = ROOT / "models/run_id.txt"
-COMPARED_METRICS = ["eval/accuracy", "eval/precision", "eval/recall", "eval/f1"]
 
 
 def sh(*cmd: str) -> None:
@@ -48,9 +48,18 @@ def raw_data_md5() -> str:
     return yaml.safe_load(RAW_DVC_FILE.read_text())["outs"][0]["md5"]
 
 
+# All eval/ metrics
 def compare(original: dict[str, float], reproduced: dict[str, float], tolerance: float) -> bool:
+    names = sorted(name for name in original if name.startswith("eval/"))
+    if not names:
+        sys.exit("The original run has no eval/ metrics: nothing to compare.")
+
     ok = True
-    for name in COMPARED_METRICS:
+    for name in names:
+        if name not in reproduced:
+            ok = False
+            print(f"{name}: original={original[name]:.4f} reproduced=missing")
+            continue
         delta = abs(reproduced[name] - original[name])
         ok &= delta <= tolerance
         print(f"{name}: original={original[name]:.4f} reproduced={reproduced[name]:.4f} delta={delta:.4f}")
@@ -62,6 +71,8 @@ def main() -> None:
     parser.add_argument("run_id")
     parser.add_argument("--tolerance", type=float, default=0.005)
     args = parser.parse_args()
+    if "MLFLOW_TRACKING_URI" not in os.environ:
+        sys.exit("MLFLOW_TRACKING_URI is not set, e.g. export MLFLOW_TRACKING_URI=http://127.0.0.1:5001")
     started = time.time()
 
     original = mlflow.get_run(args.run_id)
@@ -86,7 +97,8 @@ def main() -> None:
         ok = compare(original.data.metrics, mlflow.get_run(new_run_id).data.metrics, args.tolerance)
     finally:
         sh("git", "checkout", "--quiet", "--force", branch)
-        sh("dvc", "checkout", "--force")
+        # Best effort, the cache may lack these outputs
+        subprocess.run(["dvc", "checkout", "--force", "--quiet"], cwd=ROOT)
 
     print(f"{'REPRODUCED' if ok else 'MISMATCH'} in {time.time() - started:.0f}s, new run {new_run_id}")
     sys.exit(0 if ok else 1)

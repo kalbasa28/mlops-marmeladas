@@ -13,23 +13,33 @@ def load_gate() -> dict[str, float]:
         return yaml.safe_load(f)["gate"]
 
 
+# min_ is a floor, max_ a ceiling
 def gate_failures(metrics: dict[str, float], gate: dict[str, float]) -> list[str]:
-    minimums = {"recall": gate["min_recall"], "precision": gate["min_precision"]}
-    return [
-        f"{name} = {metrics.get(name)} (minimum {minimum})"
-        for name, minimum in minimums.items()
-        if metrics.get(name) is None or metrics[name] < minimum
-    ]
+    failures = []
+    for key, limit in gate.items():
+        bound, name = key.split("_", 1)
+        value = metrics.get(name)
+        if bound == "min":
+            ok = value is not None and value >= limit
+        elif bound == "max":
+            ok = value is not None and value <= limit
+        else:
+            sys.exit(f"gate key {key} must start with min_ or max_")
+        if not ok:
+            failures.append(f"{name} = {value} ({'minimum' if bound == 'min' else 'maximum'} {limit})")
+    return failures
 
 
 def main() -> None:
     with open(METRICS_FILE) as f:
         metrics = json.load(f)
 
-    failures = gate_failures(metrics, load_gate())
+    gate = load_gate()
+    failures = gate_failures(metrics, gate)
     if failures:
         sys.exit("Quality gate FAILED: " + "; ".join(failures))
-    print(f"Quality gate passed: recall {metrics['recall']:.4f}, precision {metrics['precision']:.4f}")
+    names = [key.split("_", 1)[1] for key in gate]
+    print("Quality gate passed: " + ", ".join(f"{name} {metrics[name]:.4f}" for name in names))
 
 
 if __name__ == "__main__":

@@ -3,20 +3,22 @@ stages:
     cmd: python src/prepare_data.py
     deps:
       - src/prepare_data.py
-      - src/features.py
-      - data/raw/ai4i2020.csv
+      - src/contract.py
+      - data/raw
     params:
       - prepare
     outs:
-      - data/processed/train.csv
-      - data/processed/test.csv
+      - data/processed/train.parquet
+      - data/processed/val.parquet
+      - data/processed/test.parquet
 
   train:
     cmd: python src/train.py
     deps:
       - src/train.py
       - src/metrics.py
-      - data/processed/train.csv
+      - data/processed/train.parquet
+      - data/processed/val.parquet
     params:
       - train
     outs:
@@ -31,7 +33,7 @@ stages:
       - src/metrics.py
       - models/model.pkl
       - models/run_id.txt
-      - data/processed/test.csv
+      - data/processed/test.parquet
     metrics:
       - metrics.json:
           cache: false

@@ -1,9 +1,11 @@
-# Predictive maintenance: MLOps pipeline
+# Toxic comment detection: MLOps pipeline
 
 Repo URL: https://github.com/kalbasa28/mlops-marmeladas
 
-Documents: [requirements](docs/requirements.md), [U1 report](docs/u1-report.md), [U2 report](docs/u2-report.md),
-[training image](docs/docker-image.md), [inference API](docs/inference-api.md).
+Documents: [requirements](docs/requirements.md), [architecture](docs/architecture.md), [runbook](docs/runbook.md),
+[threat model](docs/threat-model.md), [model card](docs/model-card.md), [images](docs/docker-image.md), [inference API](docs/inference-api.md),
+[cost analysis](docs/cost-analysis.md). Earlier predictive maintenance work: [U1 report](docs/u1-report.md),
+[U2 report](docs/u2-report.md).
 
 On Windows, use the PowerShell versions of the commands in [docs/windows.md](docs/windows.md).
 
@@ -23,28 +25,32 @@ Activate the venv (`source .venv/bin/activate`) in every new terminal before run
 
 ## 2. Get the raw data
 
-The pipeline never downloads data itself (NFR-05). Put `data/raw/ai4i2020.csv` in place once, in one of two ways.
+The pipeline never downloads data itself (NFR-05). Put the four parquet files of the Hugging Face dataset
+`google/civil_comments` into `data/raw/` once, in one of two ways.
 
 **Option A: from the DVC remote on Google Cloud Storage** (needs read access to the bucket):
 
 ```bash
 gcloud auth application-default login
-dvc pull data/raw/ai4i2020.csv.dvc
+dvc pull data/raw.dvc
 ```
 
 The bucket `gs://mlops-marmeladas-dvc` is private. Ask the GCP project owner for access for your Google account
 (project members with `roles/editor` can read and write it), or use option B.
 
-**Option B: from UCI** (any machine):
+**Option B: from Hugging Face** (any machine):
 
 ```bash
-curl -L -o /tmp/ai4i.zip "https://archive.ics.uci.edu/static/public/601/ai4i+2020+predictive+maintenance+dataset.zip"
-unzip -o /tmp/ai4i.zip ai4i2020.csv -d data/raw/
-dvc commit --force data/raw/ai4i2020.csv.dvc
-dvc status data/raw/ai4i2020.csv.dvc
+python src/fetch_data.py
+dvc commit --force data/raw.dvc
+dvc status data/raw.dvc
 ```
 
-`dvc commit` copies the file into the local DVC cache. `reproduce.py` restores data from the cache. The last command must print `Data and pipelines are up to date.`. That means the file's md5 matches the pointer (`f0adaa9c5e25366c6df1cc2684479871`), so this is exactly the data the runs were trained on.
+`fetch_data.py` downloads the files at the pinned dataset revision (`f2970eb3a55777454c94069077cc8d9b5866312d`) and
+stops if a file's sha256 differs from the one in the script. `dvc commit` copies the files into the local DVC cache.
+`reproduce.py` restores data from the cache. The last command must print `Data and pipelines are up to date.`. That
+means the folder's md5 matches the pointer (`c2b5a9ba585e71e838d2f7edb870c799.dir`), so this is exactly the data the
+runs were trained on.
 
 To use your own bucket instead, see section 10.
 
@@ -57,6 +63,8 @@ docker build -f docker/mlflow-server.Dockerfile -t mlflow-server:3.17.1-pg docke
 kind load docker-image mlflow-server:3.17.1-pg --name mlops
 
 kubectl apply -f k8s/namespace.yaml
+kubectl apply -f k8s/policy/
+kubectl apply -k k8s/metrics-server
 kubectl apply -f k8s/mlflow-config.yaml
 kubectl create secret generic postgres-credentials -n mlops \
   --from-literal=username=mlflow \
@@ -74,6 +82,12 @@ The last command waits until MLflow answers and prints `OK`. The Service can lag
   `kubectl config use-context kind-mlops`.
 - The cluster name must be `mlops`. Docker containers reach MLflow through the node name `mlops-control-plane`.
 - The MLflow server image is built locally and loaded into kind (`kind load`). It is not pulled from a registry.
+- `k8s/kind-config.yaml` pins the node image (Kubernetes 1.35.0) and maps the NodePorts to `127.0.0.1`: MLflow 5001,
+  API 8000, Grafana 3030, Prometheus 9090, Alertmanager 9093.
+- `k8s/namespace.yaml` turns on Kubernetes' built-in Pod Security Standard `restricted` for the namespace `mlops`:
+  pods that could run as root, escalate privileges or keep extra Linux capabilities are refused. `k8s/policy/` holds
+  a NetworkPolicy that lets only MLflow reach PostgreSQL. `k8s/metrics-server` installs the metrics server the
+  autoscaler reads CPU from.
 - `k8s/mlflow-config.yaml` is the ConfigMap `mlflow-config` with the in-cluster MLflow address (`http://mlflow:5000`) and
   experiment name. The training Job and the inference API read it with `envFrom`; neither manifest contains the URI.
 - The PostgreSQL password is random and exists only in the Secret, never in Git. To read it:
@@ -88,7 +102,7 @@ cp .env.example .env
 set -a && source .env && set +a
 ```
 
-`.env` sets `MLFLOW_TRACKING_URI=http://127.0.0.1:5001` and `MLFLOW_EXPERIMENT_NAME=predictive-maintenance`.
+`.env` sets `MLFLOW_TRACKING_URI=http://127.0.0.1:5001` and `MLFLOW_EXPERIMENT_NAME=toxicity`.
 It is gitignored. Load it in every new terminal. `train.py` exits with an error if `MLFLOW_TRACKING_URI` is not set,
 so runs never land in a local `./mlruns` folder by mistake.
 
@@ -100,32 +114,33 @@ dvc repro
 
 | Stage | Reads | Writes |
 |---|---|---|
-| `prepare` | raw CSV, `params.yaml: prepare` | `data/processed/train.csv`, `test.csv` (stratified split; drops IDs and the target-leaking failure-mode columns) |
-| `train` | `train.csv`, `params.yaml: train` | `models/model.pkl`, `models/run_id.txt`; MLflow run with params, `train/*` metrics, model, tags `git_commit` and `dvc_raw_md5`; a new version of the registered model `predictive-maintenance` |
-| `evaluate` | model, `test.csv` | `metrics.json`; `eval/*` test metrics in the same MLflow run |
+| `prepare` | raw parquet files, `params.yaml: prepare` | `data/processed/train.parquet`, `val.parquet`, `test.parquet`: label `toxicity >= 0.5`, strip and drop empty and repeated texts, a text stays in one split only, a stratified sample of `prepare.sample_rows` training rows; stops if the data contract (`src/contract.py`) fails |
+| `train` | `train.parquet`, `val.parquet`, `params.yaml: train` | `models/model.pkl`, `models/run_id.txt`; TF-IDF and logistic regression in one scikit-learn pipeline, the cut-off chosen on the validation split by F1 and stored in the model; MLflow run with params, `train/*` metrics, the cut-off, model, tags `git_commit` and `dvc_raw_md5`; a new version of the registered model `toxicity` |
+| `evaluate` | model, `test.parquet` | `metrics.json`; `eval/*` test metrics in the same MLflow run, including the slices `fpr_identity` (false positive rate on non-toxic comments that mention an identity), `f1_short` and `f1_long` |
 
-The full pipeline takes about 5 seconds on a laptop CPU.
+The full pipeline takes about 75 seconds on a 16-thread CPU; `prepare` needs up to 3.5 GB of memory.
 
 ## 6. See the results
 
-- MLflow UI: <http://127.0.0.1:5001> → experiment `predictive-maintenance`. Each run has its params (`train.max_depth`, …),
-  `train/*` and `eval/*` metrics, the model (skops format), and tags `git_commit` and `dvc_raw_md5`.
+- MLflow UI: <http://127.0.0.1:5001> → experiment `toxicity`. Each run has its params (`train.C`, …),
+  `train/*` and `eval/*` metrics, the cut-off (`threshold`), the model (skops format), the top tokens and the confusion
+  matrix (`eval/` artifacts), and tags `git_commit` and `dvc_raw_md5`.
 - Terminal: `dvc metrics show` (current test metrics), `dvc params diff` and `dvc metrics diff` (compared with the last commit).
 
 ## 7. Change a parameter and re-run
 
 ```bash
-# edit params.yaml, e.g. train.max_depth: 7 -> 8
+# edit params.yaml, e.g. train.C: 1.05 -> 2.0
 dvc status        # shows that the params of stage train changed
 dvc repro         # prepare is skipped; only train and evaluate re-run
 dvc metrics diff  # compare with the committed metrics
 git add params.yaml dvc.lock metrics.json models/run_id.txt
-git commit -m "run: max_depth 8"
+git commit -m "run: C 2.0"
 dvc push          # only with write access to the DVC remote
 ```
 
 DVC re-runs a stage only when the hash of one of its deps, params or outs changed. `prepare` depends only on
-`params.yaml: prepare`, so changing a `train.*` parameter never re-splits the data. Changing `prepare.test_size`
+`params.yaml: prepare`, so changing a `train.*` parameter never re-samples the data. Changing `prepare.sample_rows`
 re-runs all three stages.
 
 Commit code changes in `src/` **before** `dvc repro`. The run's `git_commit` tag is the HEAD at training time,
@@ -137,7 +152,8 @@ and `reproduce.py` checks out that commit.
 python reproduce.py <mlflow_run_id>
 ```
 
-This needs a clean working tree. The script reads the run from MLflow, checks out its `git_commit`, restores the raw data
+This needs a clean working tree: commit the outputs of your last `dvc repro` first, as in section 7.
+The script reads the run from MLflow, checks out its `git_commit`, restores the raw data
 for that commit from the DVC cache, rebuilds `params.yaml` from the run's logged params, runs `dvc repro --force`, and
 compares every `eval/*` metric (tolerance 0.005). Then it switches back to your branch. It prints `REPRODUCED` or `MISMATCH`, and
 it tags the new run `reproduces=<original run id>` (FR-06, NFR-06).
@@ -146,8 +162,8 @@ Run ids come from the MLflow UI or `models/run_id.txt`. On a fresh cluster, repr
 
 ## 9. Training image (Docker)
 
-The image runs the three stages once and logs the run to the cluster MLflow. It contains no data and no model: the CSV is
-mounted read-only at run time.
+The image runs the three stages once and logs the run to the cluster MLflow. It contains no data and no model: the raw
+parquet files are mounted read-only at run time.
 
 ```bash
 IMAGE=$(grep -m1 -o 'ghcr.io/kalbasa28/mlops-marmeladas:sha-[0-9a-f]*' k8s/train-job.yaml)   # the tag CI pinned last
@@ -155,8 +171,8 @@ docker pull "$IMAGE"
 
 docker run --rm --network kind \
   -e MLFLOW_TRACKING_URI=http://mlops-control-plane:30500 \
-  -e MLFLOW_EXPERIMENT_NAME=predictive-maintenance \
-  -v "$PWD/data/raw/ai4i2020.csv:/app/data/raw/ai4i2020.csv:ro" \
+  -e MLFLOW_EXPERIMENT_NAME=toxicity \
+  -v "$PWD/data/raw:/app/data/raw:ro" \
   "$IMAGE"
 ```
 
@@ -166,12 +182,15 @@ them as `sha-<commit>`. Never `latest`. Before any of that it runs lint, unit te
 (section 13). Run the lint and test checks locally:
 
 ```bash
-pip install -r requirements-train.txt -r requirements-api.txt -r requirements-dev.txt
+pip install -r requirements.txt -r requirements-api.txt -r requirements-dev.txt
 ruff check . && ruff format --check .   # `ruff format .` fixes formatting
 pytest
 ```
 
-The unit tests need no data, model or MLflow server: the API tests swap in a fake model. To build locally instead:
+Most tests need no data, model or MLflow server: the API tests swap in a fake model and the registry tests use a
+throwaway SQLite registry. The data contract and model quality tests also check the real splits and model once
+`dvc repro` has run, and the end-to-end tests call a running API when `API_URL` is set (section 12). To build locally
+instead:
 
 ```bash
 docker build -f docker/Dockerfile --build-arg GIT_COMMIT=$(git rev-parse HEAD) -t mlops-train:local .
@@ -183,7 +202,7 @@ Size and the Trivy scan results: [`docs/docker-image.md`](docs/docker-image.md).
 
 The DVC remote is a GCS bucket defined as code in `terraform/gcs/`: the Cloud Storage and IAM APIs, one bucket
 (`<project_id>-dvc`, region `europe-central2`, private, uniform bucket-level access) and a service account `dvc-reader`
-that may only read objects in this bucket (used by the training Job, section 11). To create your own copy you need
+that may only read objects in this bucket (CI does not use it: it downloads the data from Hugging Face). To create your own copy you need
 a GCP project with billing enabled.
 
 ```bash
@@ -218,24 +237,17 @@ dvc push
 
 | Container | Does | Sees |
 |---|---|---|
-| `pull-data` (initContainer) | `dvc pull` of the raw CSV from the GCS remote, copies it to a shared `emptyDir` | the GCS key (Secret `dvc-reader-key`) |
-| `train` | prepare → train → evaluate, logs the run to `http://mlflow:5000` | the CSV as one read-only file; no cloud credentials |
+| `fetch-data` (initContainer) | `python src/fetch_data.py`: downloads the raw parquet files from Hugging Face at the pinned revision, checks their sha256, writes them to a shared `emptyDir` | the internet; no credentials |
+| `train` | prepare → train → evaluate, logs the run to `http://mlflow:5000` | the raw files as a read-only folder; no cloud credentials |
 
-The image tag is pinned in the manifest (`sha-<commit>`), so the tag decides the code and the data version (the DVC
-pointer is baked into the image). The hyperparameters come from the ConfigMap `train-params`, mounted at
+The image tag is pinned in the manifest (`sha-<commit>`), so the tag decides the code and the data version (the dataset
+revision and the sha256 of every file are in `src/fetch_data.py`, baked into the image; they are the same bytes as
+`data/raw.dvc`). The hyperparameters come from the ConfigMap `train-params`, mounted at
 `/etc/train-params/params.yaml` and passed to the scripts with `PARAMS_FILE`. The MLflow address comes from the
-ConfigMap `mlflow-config` (section 3).
+ConfigMap `mlflow-config` (section 3). The container may use up to 5 GiB of memory, because `prepare` reads the whole
+training split.
 
-Needs sections 3 and 10 first (cluster with MLflow, bucket with the data pushed). Create the key for the read-only
-service account and put it straight into a Secret (the key is never written to a file):
-
-```bash
-gcloud iam service-accounts keys create - \
-  --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com \
-  | kubectl create secret generic dvc-reader-key -n mlops --from-file=key.json=/dev/stdin
-```
-
-Create the params ConfigMap from `params.yaml` (the same command updates it after you edit `params.yaml`):
+Needs section 3 first (cluster with MLflow). Create the params ConfigMap from `params.yaml` (the same command updates it after you edit `params.yaml`):
 
 ```bash
 kubectl create configmap train-params -n mlops --from-file=params.yaml --dry-run=client -o yaml | kubectl apply -f -
@@ -246,18 +258,18 @@ Run the Job and follow it:
 ```bash
 kubectl apply -f k8s/train-job.yaml
 kubectl wait -n mlops --for=condition=complete job/train --timeout=600s
-kubectl logs -n mlops job/train -c pull-data
+kubectl logs -n mlops job/train -c fetch-data
 kubectl logs -n mlops job/train -c train
 ```
 
 The new run appears in the MLflow UI with `git_commit` = the commit the image was built from and the tag
 `params_file=/etc/train-params/params.yaml`. With the committed params, its test metrics are identical to a `dvc repro`
-on the Mac. Like every training run, it registers a new version of `predictive-maintenance`; `@champion` does not move.
+outside the cluster. Like every training run, it registers a new version of `toxicity`; `@champion` does not move.
 
 To try other hyperparameters without a new image, change them in the ConfigMap and run the Job again:
 
 ```bash
-kubectl edit configmap train-params -n mlops       # e.g. train.n_estimators: 200 -> 50
+kubectl edit configmap train-params -n mlops       # e.g. train.C: 1.05 -> 0.5
 kubectl delete job train -n mlops --ignore-not-found
 kubectl apply -f k8s/train-job.yaml
 ```
@@ -270,67 +282,90 @@ so such runs are still reproducible. Recreate the ConfigMap from `params.yaml` (
   are deleted automatically after 24 h (`ttlSecondsAfterFinished`).
 - To train a new image: push to `main` and wait for CI. Its `deploy` job commits the new `sha-<commit>` tag into
   `k8s/train-job.yaml` (section 13); `git pull`, then run the Job again.
-- The bucket URL comes from `.dvc/config` inside the image. With your own bucket, change the `gcs` remote URL in
-  `.dvc/config` itself (not `--local`) and rebuild the image.
-- Service account keys do not expire. When the cluster is deleted, the key in GCP stays valid: list and delete old keys
-  after creating a new one:
-
-```bash
-gcloud iam service-accounts keys list --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com --managed-by=user
-gcloud iam service-accounts keys delete <old-key-id> --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com
-```
 
 ## 12. Inference API
 
-`src/api.py` (FastAPI) serves the model that the alias `predictive-maintenance@champion` points to in the cluster MLflow
-registry. At startup it loads that version and keeps it in memory. The image contains no model file.
+`src/api.py` (FastAPI) serves the model that the alias `toxicity@champion` points to in the cluster MLflow
+registry. At startup it resolves the alias to a fixed version, loads it and keeps it in memory. The image contains no
+model file.
 
 Needs section 3 (cluster with MLflow) and at least one registered model version with the alias. Every `dvc repro` registers
 a new version; point the alias at one:
 
 ```bash
-python src/promote.py <version>     # e.g. 1 on a fresh cluster; versions are listed in the MLflow UI under Models
+python src/promote.py <version> --approved-by <your name>     # e.g. 1 on a fresh cluster; versions are listed in the MLflow UI under Models
 ```
 
-Deploy (2 replicas behind the ClusterIP Service `api`). The image `ghcr.io/kalbasa28/mlops-marmeladas-api:sha-<commit>` is built
-by CI, and CI pins its tag in `k8s/api.yaml` (section 13), so `git pull` first:
+`promote.py` records the approval on the version (tags `approved_by` and `approved_at`).
+
+Deploy (2 to 6 replicas behind the NodePort Service `api`; the HorizontalPodAutoscaler in `k8s/hpa.yaml` sets the
+count from CPU use). The image `ghcr.io/kalbasa28/mlops-marmeladas-api:sha-<commit>` is built by CI, and CI pins its
+tag in `k8s/api.yaml` (section 13), so `git pull` first:
 
 ```bash
-kubectl apply -f k8s/api.yaml
+kubectl apply -f k8s/api.yaml -f k8s/hpa.yaml
 kubectl -n mlops rollout status deploy/api
 ```
 
-Call it from the Mac:
+Call it from the host (the kind config maps the NodePort to `127.0.0.1:8000`):
 
 ```bash
-kubectl -n mlops port-forward svc/api 8000:8000      # keep running in a second terminal
-curl localhost:8000/health
-curl -X POST localhost:8000/predict -H 'Content-Type: application/json' \
-  -d '{"type": "L", "air_temperature_k": 298.9, "process_temperature_k": 309.1,
-       "rotational_speed_rpm": 2861, "torque_nm": 4.6, "tool_wear_min": 143}'
+curl 127.0.0.1:8000/health
+curl -X POST 127.0.0.1:8000/predict -H 'Content-Type: application/json' \
+  -d '[{"text": "You are a stupid idiot."}, {"text": "Thank you, this article was very helpful."}]'
 ```
 
-`/health` returns the served model version; `/predict` returns `failure`, `failure_probability` and `model_version`.
-Interactive docs: <http://localhost:8000/docs>.
+`/health` returns the served model version. `/predict` takes 1 to 64 comments of 1 to 10,000 characters and returns
+`model_version` and, per comment, `toxic` and `probability`; anything else is a 422. `/metrics` serves the Prometheus
+metrics; no comment text is stored or exported. Interactive docs: <http://127.0.0.1:8000/docs>.
 
-- **New model:** move the alias (`python src/promote.py <version>`), then `kubectl -n mlops rollout restart deploy/api`.
+- **New model:** move the alias (`python src/promote.py <version> --approved-by <your name>`), then
+  `kubectl -n mlops rollout restart deploy/api`.
   Running pods keep the version they loaded at startup until they are replaced. Rollback is the same with the older version.
   `promote.py` refuses a version whose test metrics are below the `gate` section of `params.yaml` (section 13).
 - The restart replaces one pod at a time and stops an old pod only after the new one has loaded its model
   (`maxUnavailable: 0`, readiness probe on `/health`, `preStop` sleep), so clients see at most a few failed requests (NFR-16).
-- Load test (100 requests, p95): `python load_test.py` while the port-forward runs.
+- Load test (100 requests, p95): `python load_test.py --url http://127.0.0.1:8000`. With `--concurrency 8
+  --duration 120` it keeps several clients busy, enough for the autoscaler to add pods.
 
 Endpoints, load test results (p95, throughput), the restart test and model size: [`docs/inference-api.md`](docs/inference-api.md).
 
+### Monitoring: Prometheus, Grafana, alerts
+
+Prometheus, Grafana and Alertmanager come from the Helm chart `kube-prometheus-stack`, installed into the namespace
+`monitoring` with the settings in `k8s/monitoring/values.yaml`. Needs [Helm](https://helm.sh) (`brew install helm`)
+and the API from above.
+
+```bash
+kubectl create namespace monitoring
+kubectl create secret generic grafana-admin -n monitoring \
+  --from-literal=admin-user=admin \
+  --from-literal=admin-password="$(openssl rand -hex 16)"
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install prometheus prometheus-community/kube-prometheus-stack --version 94.5.0 \
+  -n monitoring -f k8s/monitoring/values.yaml --wait --timeout 10m
+kubectl apply -k k8s/monitoring
+```
+
+- The release must be called `prometheus`: Prometheus only picks up rules and scrape targets with the label
+  `release: prometheus`.
+- `kubectl apply -k k8s/monitoring` adds the scrape target for the API (`servicemonitor.yaml`), the four alerts
+  (`prometheus-rules.yaml`) and the Grafana dashboard "Toxicity API" (`dashboard.json`).
+- Grafana: <http://127.0.0.1:3030>, user `admin`, password:
+  `kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d`.
+  Prometheus: <http://127.0.0.1:9090/alerts>. Alertmanager: <http://127.0.0.1:9093>.
+- What each alert means and how to fire it on purpose: [`docs/runbook.md`](docs/runbook.md).
+
 ## 13. CI/CD: quality gate, deploy, rollback
 
-Every push to `main` runs `.github/workflows/ci-cd.yml`:
+Every push to `main` and every pull request runs `.github/workflows/ci-cd.yml`. A pull request stops after `build`:
+images are pushed and pinned only from `main`.
 
 | Job | What it does | Stops the chain when |
 |---|---|---|
 | `lint`, `test` | `ruff check`, `ruff format --check`, `pytest` | a lint error, an unformatted file, a failing test |
-| `pipeline` | `dvc pull` of the raw CSV from GCS, `dvc repro --force` against a throwaway MLflow (`sqlite:///ci-mlflow.db` on the runner), then `python src/gate.py` | test recall or precision in `metrics.json` is below `gate.min_recall` / `gate.min_precision` in `params.yaml` |
-| `build`, `publish` | training and API images, amd64 + arm64, smoke test, Trivy, push as `sha-<commit>` | a failed smoke test or a fixable CRITICAL vulnerability |
+| `pipeline` | `python src/fetch_data.py` (the raw parquet files from Hugging Face at the pinned revision, sha256 checked), `dvc repro --force` against a throwaway MLflow (`sqlite:///ci-mlflow.db` on the runner), `python src/gate.py`, the data contract and model quality tests on the new splits and model, then the model is exported as an artifact | test F1 or ROC AUC in `metrics.json` is below `gate.min_f1` / `gate.min_roc_auc` in `params.yaml`, or `fpr_identity` is above `gate.max_fpr_identity`; a data contract or model behaviour test fails |
+| `build`, `publish` | training and API images, amd64 + arm64, smoke test, end-to-end test (the API image serves the exported model, `tests/test_e2e.py` calls it over HTTP), Trivy, push as `sha-<commit>` | a failed smoke or end-to-end test, or a fixable CRITICAL vulnerability |
 | `deploy` | `github-actions[bot]` commits the new `sha-<commit>` tags into `k8s/train-job.yaml` and `k8s/api.yaml` | |
 
 The model trained in CI only decides whether the commit may ship; it is thrown away with the runner. The model that is
@@ -338,15 +373,6 @@ served comes from the cluster: the Job trains the same commit with the same data
 (`reproduce.py` measured a difference of 0.0000). `promote.py` checks the gate again on that version's metrics before it
 moves `@champion`, so a model trained outside CI (for example with params changed only in the ConfigMap) cannot reach the API
 if it is below the gate.
-
-One-time setup: the `pipeline` job reads the GCS key of the read-only service account from the GitHub secret
-`GCP_DVC_READER_KEY` (the key is never written to a file):
-
-```bash
-gcloud iam service-accounts keys create - \
-  --iam-account=dvc-reader@mlops-marmeladas.iam.gserviceaccount.com \
-  | gh secret set GCP_DVC_READER_KEY
-```
 
 The first run creates the GHCR package `mlops-marmeladas-api`. It inherits the visibility of the public repository, so the kind node
 pulls it without credentials (if it is private, make it public in the package settings on GitHub).
@@ -359,23 +385,23 @@ kubectl create configmap train-params -n mlops --from-file=params.yaml --dry-run
 kubectl delete job train -n mlops --ignore-not-found
 kubectl apply -f k8s/train-job.yaml
 kubectl wait -n mlops --for=condition=complete job/train --timeout=600s
-python src/promote.py <new version>          # the version the Job registered (MLflow UI, Models)
+python src/promote.py <new version> --approved-by <your name>   # the version the Job registered (MLflow UI, Models)
 kubectl apply -f k8s/api.yaml                # new image tag -> rolling update, the new pods load the new @champion
 kubectl -n mlops rollout status deploy/api
-curl localhost:8000/health                   # with the port-forward from section 12: shows the new version
+curl 127.0.0.1:8000/health                   # shows the new version
 ```
 
 If `kubectl apply` prints `deployment.apps/api unchanged` (same image, only the alias moved), restart instead:
 `kubectl -n mlops rollout restart deploy/api`.
 
-**Red run** (a bad model does not pass): set `train.class_weight: null` in `params.yaml`, commit and push (CI retrains
-itself, a local `dvc repro` is not needed). The `pipeline` job fails at the quality gate (test recall about 0.43 < 0.70). `build`, `publish` and `deploy` are
-skipped, so no image is pushed and the manifests on `main` still point at the last good images. Raising
-`gate.min_recall` above the current recall (0.85) has the same effect. Revert the commit afterwards.
+**Red run** (a model below the gate does not pass): set `gate.min_f1: 0.70` in `params.yaml` on a branch, push it and
+open a pull request (CI retrains itself, a local `dvc repro` is not needed). The `pipeline` job fails at the quality
+gate (test F1 0.6366 < 0.70). `build`, `publish` and `deploy` are skipped, so no image is pushed and the manifests on
+`main` still point at the last good images. Close the pull request afterwards.
 
 **Rollback:**
 
-- Model: `python src/promote.py <previous version>` (it must pass the gate too), then
+- Model: `python src/promote.py <previous version> --approved-by <your name>` (it must pass the gate too), then
   `kubectl -n mlops rollout restart deploy/api`.
 - Code (images): `git revert <bad commit>` and push. CI runs the whole chain on the old code, including the gate, and the
   bot pins the rebuilt images; then deploy as above. Reverting only the bot's pin commit does not help: that push runs CI
@@ -386,22 +412,55 @@ skipped, so no image is pushed and the manifests on `main` still point at the la
 ## 14. Hyperparameter search and model registry
 
 ```bash
-dvc repro prepare           # tune.py reads data/processed/train.csv
-python src/tune.py          # grid search, logged as one parent run with a child run per combination
+dvc repro prepare           # tune.py reads data/processed/train.parquet and val.parquet
+python src/tune.py          # Optuna search, logged as one parent run with a child run per trial
 ```
 
-`tune.py` tries 18 combinations of `n_estimators`, `max_depth` and `class_weight` with 5-fold stratified
-cross-validation on the training set only (the test set stays untouched). It picks the highest CV recall among the
-combinations with CV precision >= 0.30 and prints it. In MLflow, open the run `hpo-grid` to see the child runs.
+`tune.py` runs `tune.n_trials` Optuna trials over `C`, `ngram_max`, `min_df` and `max_features` (ranges in
+`params.yaml: tune`). Each trial fits on the training split, picks its cut-off on the validation split and is scored by
+validation F1, so the test split stays untouched. The first trial is the current `params.yaml: train`. The best
+parameters are printed. In MLflow, open the run `hpo-optuna-<n>` to see the child runs.
 
 To use the result, copy the printed values into `params.yaml: train` and run the pipeline (section 7). Every `train`
-run registers its model as a new version of `predictive-maintenance` in the MLflow registry (Models tab).
+run registers its model as a new version of `toxicity` in the MLflow registry (Models tab).
 The API serves the version with the alias `@champion`:
 
 ```bash
-python src/promote.py <version>     # checks the quality gate, then moves @champion to that version
+python src/promote.py <version> --approved-by <your name>     # checks the quality gate, records the approval, moves @champion
 kubectl -n mlops rollout restart deploy/api
 ```
+
+## 15. Self-healing loop
+
+`src/heal.py` checks a batch of comments for drift, retrains when it drifted and runs the quality gate. It never
+deploys on its own: a person approves the new version in a second step.
+
+Build a shifted batch and check it:
+
+```bash
+pip install -r requirements-drift.txt
+python simulate_drift.py
+python src/heal.py check --batch reports/batch.parquet
+```
+
+| It ends with | Meaning |
+|---|---|
+| `no_action` | fewer than half of the compared columns drifted |
+| `blocked` | 3 retrains were already started today |
+| `retrain_failed` | the retraining itself failed; the attempt still counts |
+| `gate_failed` | the retrained model is below the gate, `@champion` is untouched |
+| `pending_approval` | the new version is registered and waits for a person |
+
+Approve the waiting version:
+
+```bash
+python src/heal.py approve --approved-by <your name>
+```
+
+This checks the gate again, records the approval, moves `@champion` and restarts the API. Every step is one JSON line
+in `reports/heal-audit.jsonl`. The retraining is a normal `dvc repro --force`, so the working tree must be committed
+before it, as in section 7. Afterwards commit `dvc.lock`, `metrics.json` and `models/run_id.txt`, so the repository
+names the new run.
 
 ## Stop and clean up
 
@@ -409,8 +468,7 @@ kubectl -n mlops rollout restart deploy/api
 kind delete cluster --name mlops
 ```
 
-This deletes the cluster, including all MLflow runs and artifacts, and the only copy of the `dvc-reader` key.
-Delete that key in GCP too (section 11). Quitting Docker Desktop instead only pauses it:
+This deletes the cluster, including all MLflow runs and artifacts. Quitting Docker Desktop instead only pauses it:
 after a restart the cluster, PostgreSQL and MLflow come back with all runs.
 
 ## Troubleshooting
@@ -418,14 +476,13 @@ after a restart the cluster, PostgreSQL and MLflow come back with all runs.
 | Symptom | Cause and fix |
 |---|---|
 | `train.py`: `MLFLOW_TRACKING_URI is not set` | Run `set -a && source .env && set +a` in this terminal |
-| `403 Invalid Host header` | MLflow accepts only the host names listed in `--allowed-hosts` (`k8s/mlflow.yaml`). Use `127.0.0.1:5001` from the Mac, `mlops-control-plane:30500` from Docker |
+| `403 Invalid Host header` | MLflow accepts only the host names listed in `--allowed-hosts` (`k8s/mlflow.yaml`). Use `127.0.0.1:5001` from the host, `mlops-control-plane:30500` from Docker |
 | `curl 127.0.0.1:5001` refuses the connection | The cluster was created without `k8s/kind-config.yaml` (port mappings are fixed at creation: delete and recreate the cluster), or the MLflow pod is not ready (`kubectl get pods -n mlops`) |
 | `python: command not found` during `dvc repro` | The venv is not active: `source .venv/bin/activate` |
 | `dvc pull`/`push`: `CERTIFICATE_VERIFY_FAILED` | The python.org installer on macOS ships without root certificates. Run `/Applications/Python 3.14/Install Certificates.command` once |
 | `dvc pull`/`push`: `403` or `401` from `storage.googleapis.com` | No access to the bucket, or no credentials: run `gcloud auth application-default login`; ask the owner for access or use your own bucket (section 10) |
 | `dvc pull`/`push` prints `I... fork_posix.cc` lines | Harmless log lines from Google's gRPC library |
-| Job pod stuck in `Init:0/1` / `ContainerCreating`, event `secret "dvc-reader-key" not found` | Create the Secret (section 11), then delete and re-apply the Job |
-| `pull-data` log: `401` / `403` from GCS | Key deleted or revoked, or the service account lost its bucket role: create a new key, recreate the Secret, re-run the Job |
-| API pod in `CrashLoopBackOff`, log: `Registered model alias champion not found` | No version has the alias yet: `python src/promote.py <version>`, then `kubectl -n mlops rollout restart deploy/api` |
+| `fetch-data` log: `checksum mismatch` or a connection error | Hugging Face served other bytes or could not be reached: check <https://huggingface.co/datasets/google/civil_comments>, then delete and re-apply the Job |
+| API pod not ready, log: `Model load failed (n/30): Registered model alias champion not found` | No version has the alias yet: `python src/promote.py <version> --approved-by <your name>`; the pod retries for about 2.5 minutes, then restarts |
 | API or Job pod `ImagePullBackOff` | The pinned tag is not on GHCR yet (wait for the `deploy` job, then `git pull`), or the GHCR package is private: make it public in the package settings on GitHub |
 | Pod stuck in `CreateContainerConfigError` or `ContainerCreating`, event `configmap "mlflow-config" not found` (or `"train-params"`) | Create the ConfigMap: `kubectl apply -f k8s/mlflow-config.yaml` (section 3) / the `train-params` command in section 11 |

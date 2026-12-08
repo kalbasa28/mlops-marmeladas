@@ -16,22 +16,22 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
-        - name: pull-data
+        - name: fetch-data
           image: ghcr.io/kalbasa28/mlops-marmeladas:sha-164b0b59c54a
-          command: ["sh", "-c", "dvc pull data/raw/ai4i2020.csv.dvc && cp data/raw/ai4i2020.csv /shared/"]
-          env:
-            - name: GOOGLE_APPLICATION_CREDENTIALS
-              value: /var/secrets/gcp/key.json
+          command: ["python", "src/fetch_data.py", "--out", "/shared/raw"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
           resources:
             requests: {cpu: 250m, memory: 256Mi}
             limits: {memory: 512Mi}
           volumeMounts:
             - name: shared-data
               mountPath: /shared
-            - name: dvc-reader-key
-              mountPath: /var/secrets/gcp
-              readOnly: true
       containers:
         - name: train
           image: ghcr.io/kalbasa28/mlops-marmeladas:sha-164b0b59c54a
@@ -41,13 +41,18 @@ spec:
           env:
             - name: PARAMS_FILE
               value: /etc/train-params/params.yaml
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          # prepare reads the whole train split and peaks at 3.5 GiB
           resources:
-            requests: {cpu: 500m, memory: 512Mi}
-            limits: {memory: 1Gi}
+            requests: {cpu: 500m, memory: 4Gi}
+            limits: {memory: 5Gi}
           volumeMounts:
             - name: shared-data
-              mountPath: /app/data/raw/ai4i2020.csv
-              subPath: ai4i2020.csv
+              mountPath: /app/data/raw
+              subPath: raw
               readOnly: true
             - name: train-params
               mountPath: /etc/train-params
@@ -55,9 +60,6 @@ spec:
       volumes:
         - name: shared-data
           emptyDir: {}
-        - name: dvc-reader-key
-          secret:
-            secretName: dvc-reader-key
         - name: train-params
           configMap:
             name: train-params
