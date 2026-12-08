@@ -213,7 +213,7 @@ gcloud auth application-default login
 cd terraform/gcs
 # set project_id in terraform.tfvars to <your-project-id>
 terraform init
-terraform plan -out=tfplan   # review: 5 resources to add
+terraform plan -out=tfplan   # review: 23 resources to add (6 for the DVC remote, 17 for GPU training, below)
 terraform apply tfplan
 cd ../..
 
@@ -230,6 +230,42 @@ dvc push
   project, create a bucket with `gcloud storage buckets create gs://<name> --uniform-bucket-level-access` and
   `gcloud storage buckets update gs://<name> --versioning`, put its name in `versions.tf`, then `terraform init`.
 - The bucket has `force_destroy = false`, so `terraform destroy` refuses to delete it while it holds data.
+
+### GPU training on a spot T4 (GitHub Actions)
+
+The same Terraform config (`terraform/gcs/gpu.tf`) sets up training on a GCP GPU, started from GitHub with no key
+stored anywhere:
+
+- an instance template `gpu-train`: `n1-standard-4` with one NVIDIA T4, Container-Optimized OS, spot, deleted on
+  preemption and after at most 2 hours;
+- a service account `gpu-trainer` for the VM: it may write to the bucket `<project_id>-training-runs`, write logs and
+  delete instances named `gpu-train-*`, nothing else;
+- Workload Identity Federation for this repository and a service account `gpu-launcher` that the workflow becomes: it
+  may create instances, run them as `gpu-trainer` and read the runs bucket.
+
+The project needs GPU quota: "GPUs (all regions)" of at least 1 (IAM & Admin > Quotas). After `terraform apply`,
+store the workflow's settings as repository variables (not secrets, none of them is a credential):
+
+```bash
+terraform -chdir=terraform/gcs output -json gpu_workflow_variables \
+  | python -c "import json, sys; [print(k, v) for k, v in json.load(sys.stdin).items()]" \
+  | while read -r name value; do gh variable set "$name" --body "$value"; done
+```
+
+Run it with **Actions > GPU training (GCP) > Run workflow** or `gh workflow run gpu-train.yml`. The workflow starts the
+VM in the first zone with a free spot T4 and waits. The VM (`gcp/gpu-train.sh`) installs the GPU driver, starts a
+throwaway MLflow server, runs `fetch_data.py`, prepare, train and evaluate in the training image with the GPU attached,
+uploads everything to `gs://<project_id>-training-runs/gpu-train-<run id>/` and deletes itself, also when a step
+fails. The job summary shows `metrics.json`, and the run's MLflow record includes GPU usage (`system/gpu_*`). The VM's
+output is in Cloud Logging while it runs.
+
+To browse a run in MLflow locally:
+
+```bash
+gcloud storage cp --recursive gs://<project_id>-training-runs/gpu-train-<run id> .
+mlflow server --port 5002 --backend-store-uri sqlite:///gpu-train-<run id>/mlflow.db \
+  --artifacts-destination gpu-train-<run id>/artifacts
+```
 
 ## 11. Training as a Kubernetes Job
 

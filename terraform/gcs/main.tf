@@ -24,6 +24,12 @@ resource "google_project_service" "iam" {
   disable_on_destroy = false
 }
 
+# Compute Engine, for the GPU training VM
+resource "google_project_service" "compute" {
+  service            = "compute.googleapis.com"
+  disable_on_destroy = false
+}
+
 resource "google_service_account" "dvc_reader" {
   account_id   = "dvc-reader"
   display_name = "DVC remote read-only (training Job in kind)"
