@@ -4,8 +4,7 @@ Repo URL: https://github.com/kalbasa28/mlops-marmeladas
 
 Documents: [requirements](docs/requirements.md), [architecture](docs/architecture.md), [runbook](docs/runbook.md),
 [threat model](docs/threat-model.md), [model card](docs/model-card.md), [images](docs/docker-image.md), [inference API](docs/inference-api.md),
-[cost analysis](docs/cost-analysis.md). Earlier predictive maintenance work: [U1 report](docs/u1-report.md),
-[U2 report](docs/u2-report.md).
+[cost analysis](docs/cost-analysis.md).
 
 On Windows, use the PowerShell versions of the commands in [docs/windows.md](docs/windows.md).
 
