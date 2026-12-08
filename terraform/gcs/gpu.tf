@@ -6,17 +6,6 @@ variable "github_repository" {
   default = "kalbasa28/mlops-marmeladas"
 }
 
-variable "gpu_zones" {
-  description = "Zones with T4 GPUs; the workflow tries them in order (spot T4s often run out in one region)"
-  type        = list(string)
-  default = [
-    "europe-central2-b", "europe-central2-c",
-    "europe-west4-a", "europe-west4-b", "europe-west4-c",
-    "europe-west1-b", "europe-west1-c", "europe-west1-d",
-    "europe-west3-b",
-  ]
-}
-
 resource "google_project_service" "gpu_training" {
   for_each           = toset(["iamcredentials.googleapis.com", "sts.googleapis.com", "logging.googleapis.com"])
   service            = each.value

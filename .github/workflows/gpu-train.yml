@@ -25,7 +25,12 @@ jobs:
     env:
       PROJECT: ${{ vars.GCP_PROJECT_ID }}
       TEMPLATE: ${{ vars.GCP_GPU_TEMPLATE }}
-      ZONES: ${{ vars.GCP_GPU_ZONES }}
+      # Tried in order; spot T4s often run out in one region. The project has 1 T4 of quota in each of these regions
+      ZONES: >-
+        europe-central2-b europe-central2-c
+        europe-west4-a europe-west4-b europe-west4-c
+        europe-west1-b europe-west1-c europe-west1-d
+        europe-west3-b
       RUNS: ${{ vars.GCP_TRAINING_RUNS }}
       NAME: gpu-train-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
