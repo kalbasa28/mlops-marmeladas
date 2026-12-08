@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: ghcr.io/kalbasa28/mlops-marmeladas-api:sha-cf94c2a15d8a
+          image: ghcr.io/kalbasa28/mlops-marmeladas-api:sha-5b82908a5a31
           ports:
             - name: http
               containerPort: 8000
