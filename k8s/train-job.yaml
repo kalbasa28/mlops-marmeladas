@@ -20,7 +20,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: fetch-data
-          image: ghcr.io/kalbasa28/mlops-marmeladas:sha-164b0b59c54a
+          image: ghcr.io/kalbasa28/mlops-marmeladas:sha-cc2667e955f1
           command: ["python", "src/fetch_data.py", "--out", "/shared/raw"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -34,7 +34,7 @@ spec:
               mountPath: /shared
       containers:
         - name: train
-          image: ghcr.io/kalbasa28/mlops-marmeladas:sha-164b0b59c54a
+          image: ghcr.io/kalbasa28/mlops-marmeladas:sha-cc2667e955f1
           envFrom:
             - configMapRef:
                 name: mlflow-config
