@@ -213,7 +213,7 @@ gcloud auth application-default login
 cd terraform/gcs
 # set project_id in terraform.tfvars to <your-project-id>
 terraform init
-terraform plan -out=tfplan   # review: 23 resources to add (6 for the DVC remote, 17 for GPU training, below)
+terraform plan -out=tfplan   # review: 24 resources to add (6 for the DVC remote, 18 for GPU training, below)
 terraform apply tfplan
 cd ../..
 
@@ -238,7 +238,7 @@ stored anywhere:
 
 - an instance template `gpu-train`: `n1-standard-4` with one NVIDIA T4, Container-Optimized OS, spot, deleted on
   preemption and after at most 2 hours;
-- a service account `gpu-trainer` for the VM: it may write to the bucket `<project_id>-training-runs`, write logs and
+- a service account `gpu-trainer` for the VM: it may read and write the bucket `<project_id>-training-runs`, write logs and
   delete instances named `gpu-train-*`, nothing else;
 - Workload Identity Federation for this repository and a service account `gpu-launcher` that the workflow becomes: it
   may create instances, run them as `gpu-trainer` and read the runs bucket.
