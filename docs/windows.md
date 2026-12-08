@@ -124,8 +124,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/predict -ContentType '
   {"text": "You are a stupid idiot."}, {"text": "Thank you, this article was very helpful."}]'
 ```
 
-Monitoring: install Helm with `winget install Helm.Helm`. Only the Grafana password command differs; the `helm` and
-`kubectl apply -k` commands work unchanged.
+Monitoring: install Helm with `winget install Helm.Helm`. The README block is bash only. The PowerShell form:
 
 ```powershell
 kubectl create namespace monitoring
@@ -136,6 +135,17 @@ kubectl create secret generic grafana-admin -n monitoring `
   --from-literal=admin-user=admin `
   --from-literal=admin-password=$grafanaPassword
 Remove-Variable grafanaPassword, bytes
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install prometheus prometheus-community/kube-prometheus-stack --version 94.5.0 `
+  -n monitoring -f k8s/monitoring/values.yaml --wait --timeout 10m
+kubectl apply -k k8s/monitoring
+```
+
+To read the Grafana password:
+
+```powershell
+$b64 = kubectl get secret grafana-admin -n monitoring -o jsonpath='{.data.admin-password}'
+[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
 ```
 
 ## 13. CI/CD

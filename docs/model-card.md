@@ -94,6 +94,7 @@ These are the results on the test data, taken from `metrics.json`.
 | Precision                                                | 0.613  |
 | Recall                                                   | 0.662  |
 | ROC AUC                                                  | 0.941  |
+| PR AUC                                                   | 0.692  |
 | Accuracy                                                 | 0.940  |
 | Harmless comments wrongly flagged, all                   | 0.036  |
 | Harmless comments wrongly flagged, with an identity word | 0.180  |

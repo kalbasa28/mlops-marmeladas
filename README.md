@@ -152,7 +152,8 @@ and `reproduce.py` checks out that commit.
 python reproduce.py <mlflow_run_id>
 ```
 
-This needs a clean working tree. The script reads the run from MLflow, checks out its `git_commit`, restores the raw data
+This needs a clean working tree: commit the outputs of your last `dvc repro` first, as in section 7.
+The script reads the run from MLflow, checks out its `git_commit`, restores the raw data
 for that commit from the DVC cache, rebuilds `params.yaml` from the run's logged params, runs `dvc repro --force`, and
 compares every `eval/*` metric (tolerance 0.005). Then it switches back to your branch. It prints `REPRODUCED` or `MISMATCH`, and
 it tags the new run `reproduces=<original run id>` (FR-06, NFR-06).

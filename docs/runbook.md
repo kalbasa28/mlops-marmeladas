@@ -29,7 +29,7 @@ kubectl -n mlops logs deploy/api --tail=50
 
 ## Alerts
 
-The rules are in `k8s/monitoring/prometheus-rules.yaml`. Each section below shows how the alert was fired on purpose.
+The rules are in `k8s/monitoring/prometheus-rules.yaml`. Each section below says how the alert was tested.
 
 | Alert | Fires when | Severity |
 |-------|------------|----------|
