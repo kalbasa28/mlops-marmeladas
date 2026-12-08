@@ -1,0 +1,104 @@
+name: GPU training (GCP)
+
+# Started by hand: a spot T4 VM runs prepare -> train -> evaluate, uploads the results to the runs bucket and
+# deletes itself. Infrastructure: terraform/gcs/gpu.tf; the VM's script: gcp/gpu-train.sh
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Training image (empty = the one pinned in k8s/train-job.yaml)
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: gpu-train
+  cancel-in-progress: false
+
+jobs:
+  train:
+    name: train on a spot T4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      TEMPLATE: ${{ vars.GCP_GPU_TEMPLATE }}
+      ZONES: ${{ vars.GCP_GPU_ZONES }}
+      RUNS: ${{ vars.GCP_TRAINING_RUNS }}
+      NAME: gpu-train-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Keyless: GitHub's OIDC token is exchanged for the gpu-launcher service account
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_GPU_LAUNCHER }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Pick the training image
+        env:
+          INPUT_IMAGE: ${{ inputs.image }}
+        run: |
+          image="${INPUT_IMAGE:-$(grep -m1 -o 'ghcr.io/kalbasa28/mlops-marmeladas:sha-[0-9a-f]*' k8s/train-job.yaml)}"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "Training image: $image, results: $RUNS/$NAME"
+
+      - name: Start the VM in the first zone with a free spot T4
+        run: |
+          for zone in $ZONES; do
+            if gcloud compute instances create "$NAME" --project "$PROJECT" --zone "$zone" \
+                --source-instance-template "projects/$PROJECT/global/instanceTemplates/$TEMPLATE" \
+                --metadata-from-file startup-script=gcp/gpu-train.sh \
+                --metadata "train-image=$IMAGE,results=$RUNS/$NAME,google-logging-enabled=true"; then
+              echo "ZONE=$zone" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "No spot T4 in $zone, trying the next zone"
+          done
+          exit 1
+
+      - name: Wait until the VM deletes itself
+        run: |
+          # Only "not found" ends the wait: a passing API error must not trigger the cleanup step below
+          while true; do
+            if out=$(gcloud compute instances describe "$NAME" --project "$PROJECT" --zone "$ZONE" \
+                --format 'value(status)' 2>&1); then
+              echo "$(date -u +%T) $out"
+            elif grep -q 'was not found' <<< "$out"; then
+              break
+            else
+              echo "$out"
+            fi
+            sleep 30
+          done
+
+      - name: Collect the results
+        run: |
+          mkdir results
+          gcloud storage cp "$RUNS/$NAME/status" "$RUNS/$NAME/*.txt" "$RUNS/$NAME/*.log" "$RUNS/$NAME/*.json" results/ || true
+          status=$(cat results/status 2> /dev/null || echo "missing (preempted or stopped by max_run_duration?)")
+          {
+            echo "### GPU training run \`$NAME\` ($ZONE)"
+            echo "Exit status: \`$status\`. Everything, including the MLflow database: \`$RUNS/$NAME/\`"
+            echo '```'
+            cat results/metrics.json 2> /dev/null || tail -n 30 results/train.log 2> /dev/null
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$status" = 0
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: gpu-train-results
+          path: results
+          if-no-files-found: warn
+
+      # A cancelled or timed-out job must not leave a GPU running
+      - name: Delete the VM if it is still there
+        if: always() && env.ZONE != ''
+        run: gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet 2> /dev/null || true
