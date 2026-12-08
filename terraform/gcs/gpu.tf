@@ -7,9 +7,14 @@ variable "github_repository" {
 }
 
 variable "gpu_zones" {
-  description = "Zones with T4 GPUs in the region; the workflow tries them in order"
+  description = "Zones with T4 GPUs; the workflow tries them in order (spot T4s often run out in one region)"
   type        = list(string)
-  default     = ["europe-central2-b", "europe-central2-c"]
+  default = [
+    "europe-central2-b", "europe-central2-c",
+    "europe-west4-a", "europe-west4-b", "europe-west4-c",
+    "europe-west1-b", "europe-west1-c", "europe-west1-d",
+    "europe-west3-b",
+  ]
 }
 
 resource "google_project_service" "gpu_training" {
