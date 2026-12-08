@@ -48,6 +48,13 @@ resource "google_storage_bucket_iam_member" "gpu_trainer_writes_runs" {
   member = "serviceAccount:${google_service_account.gpu_trainer.email}"
 }
 
+# gcloud storage cp also reads the objects it uploads (storage.objects.get), which objectCreator does not allow
+resource "google_storage_bucket_iam_member" "gpu_trainer_reads_runs" {
+  bucket = google_storage_bucket.training_runs.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.gpu_trainer.email}"
+}
+
 resource "google_project_iam_member" "gpu_trainer_logs" {
   project = var.project_id
   role    = "roles/logging.logWriter"
