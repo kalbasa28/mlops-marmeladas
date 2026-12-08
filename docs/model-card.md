@@ -13,7 +13,7 @@ The model was built by team mlops-marmeladas. It reads a comment and decides whe
 It is a simple and well-known kind of text model. First, TF-IDF turns each comment into a list of word weights. A
 word gets a high weight when it appears in this comment but is rare in other comments. Then logistic regression
 learns how much each word pushes a comment towards toxic, and gives a probability between 0 and 1. The model only
-looks at single words, and it keeps the 21,396 most useful ones.
+looks at single words, and it keeps the 21,396 most frequent ones.
 
 A comment counts as toxic when its probability is 0.76 or higher. We chose this cut-off on the validation data,
 because it gave the best F1 score. The cut-off is saved inside the model, so the API and the evaluation always

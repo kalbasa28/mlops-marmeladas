@@ -67,6 +67,8 @@ def check(client: MlflowClient, batch: str, incident: str) -> str:
         audit("blocked", incident=incident, reason=f"{MAX_RETRAINS_PER_DAY} retrains today already")
         return "blocked"
 
+    # A new attempt drops the waiting version
+    PENDING.unlink(missing_ok=True)
     audit("retrain", incident=incident)
     try:
         run_id = retrain()

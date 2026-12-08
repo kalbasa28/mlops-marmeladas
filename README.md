@@ -475,7 +475,7 @@ after a restart the cluster, PostgreSQL and MLflow come back with all runs.
 | Symptom | Cause and fix |
 |---|---|
 | `train.py`: `MLFLOW_TRACKING_URI is not set` | Run `set -a && source .env && set +a` in this terminal |
-| `403 Invalid Host header` | MLflow accepts only the host names listed in `--allowed-hosts` (`k8s/mlflow.yaml`). Use `127.0.0.1:5001` from the Mac, `mlops-control-plane:30500` from Docker |
+| `403 Invalid Host header` | MLflow accepts only the host names listed in `--allowed-hosts` (`k8s/mlflow.yaml`). Use `127.0.0.1:5001` from the host, `mlops-control-plane:30500` from Docker |
 | `curl 127.0.0.1:5001` refuses the connection | The cluster was created without `k8s/kind-config.yaml` (port mappings are fixed at creation: delete and recreate the cluster), or the MLflow pod is not ready (`kubectl get pods -n mlops`) |
 | `python: command not found` during `dvc repro` | The venv is not active: `source .venv/bin/activate` |
 | `dvc pull`/`push`: `CERTIFICATE_VERIFY_FAILED` | The python.org installer on macOS ships without root certificates. Run `/Applications/Python 3.14/Install Certificates.command` once |

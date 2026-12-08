@@ -97,7 +97,8 @@ def main() -> None:
         ok = compare(original.data.metrics, mlflow.get_run(new_run_id).data.metrics, args.tolerance)
     finally:
         sh("git", "checkout", "--quiet", "--force", branch)
-        sh("dvc", "checkout", "--force")
+        # Best effort, the cache may lack these outputs
+        subprocess.run(["dvc", "checkout", "--force", "--quiet"], cwd=ROOT)
 
     print(f"{'REPRODUCED' if ok else 'MISMATCH'} in {time.time() - started:.0f}s, new run {new_run_id}")
     sys.exit(0 if ok else 1)
