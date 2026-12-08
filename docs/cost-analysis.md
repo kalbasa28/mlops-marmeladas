@@ -35,7 +35,8 @@ not the cost of the requests. Ten times the traffic (3.8 requests per second) wo
 | Load balancer, one regional forwarding rule (what a `LoadBalancer` Service makes) | $0.025 per hour for each of the first 5 rules; data processed $0.01 per GiB in and out; its external IP address costs nothing |
 | External IPv4 address on a VM | $0.005 per hour |
 | Internet data transfer out, Premium Tier, to Europe | $0.12 per GiB for the first 1,024 GiB a month |
-| NVIDIA T4 on a VM | $0.41 per hour |
+| NVIDIA T4 on a VM | $0.41 per hour, $0.246 on a Spot VM |
+| Compute Engine `n1-standard-4` (4 vCPU, 15 GiB), Spot | $0.01306 per vCPU per hour and $0.001745 per GiB per hour, $0.0784 per hour; on demand $0.2299 |
 
 Sources: `cloud.google.com/storage/pricing`, `cloud.google.com/artifact-registry/pricing`,
 `cloud.google.com/run/pricing` (Warsaw is a Tier 2 region), `cloud.google.com/kubernetes-engine/pricing`,
@@ -48,6 +49,7 @@ Sources: `cloud.google.com/storage/pricing`, `cloud.google.com/artifact-registry
 | Option | What runs there | USD per month | USD per 1,000 comments |
 |--------|-----------------|---------------|------------------------|
 | Today: local kind cluster and a Cloud Storage bucket | Only the DVC remote; images are on GHCR, free for a public repository | 0.01 | 0 |
+| Today, with a weekly GPU training run | The above, plus 4.3 runs a month on a Spot T4 (see "GPU training on a Spot VM" below) | 0.19 | 0 |
 | Cloud Run, scaled to zero | Only the API, 1 vCPU and 1 GiB per instance | 0.12 for the data out inside the free tier, 4.23 without it | 0.004 |
 | Cloud Run, one warm instance | Only the API | 18.52 idle with the data out, plus up to 4.11 for the requests | 0.02 |
 | GKE Autopilot | Everything, with the manifests of this repository and a load balancer for the API | 111.43 | 0.11 |
@@ -70,6 +72,56 @@ How the Autopilot sum is built:
 | Load balancer: 2 GiB of data processed | | | 0.02 |
 | Data sent out, 1 GiB | | | 0.12 |
 
+## GPU training on a Spot VM (measured)
+
+`.github/workflows/gpu-train.yml` runs the whole pipeline on an `n1-standard-4` Spot VM with one T4 in
+`europe-central2`, then deletes the VM (`terraform/gcs/gpu.tf`). The prices below are from the Cloud Billing catalog
+for Warsaw, read on 2026-12-08. The times are from run `gpu-train-48133535351-1` on 2026-12-08: the VM's startup log
+in Cloud Logging and the `instances.insert`/`instances.delete` entries of the Compute Engine audit log.
+
+| Part of the VM | Spot, USD per hour | On demand, USD per hour |
+|----------------|--------------------|-------------------------|
+| `n1-standard-4`: 4 vCPU, 15 GiB | 0.0784 | 0.2299 |
+| NVIDIA T4 | 0.2460 | 0.4100 |
+| Balanced persistent disk, 50 GiB | 0.0089 | 0.0089 |
+| External IPv4 address | 0.0050 | 0.0050 |
+| Total | 0.3383 | 0.6538 |
+
+Where the time of one run goes:
+
+| Step | Time |
+|------|------|
+| VM requested, created and booted | 47 s |
+| GPU driver installed (`cos-extensions install gpu`) | 53 s |
+| MLflow and training images pulled | 64 s |
+| Pipeline: download the data, prepare, train, evaluate | 3 min 07 s |
+| gcloud image pulled, results uploaded | 56 s |
+| VM deleted | 54 s |
+| Total, from the request to the VM gone | 7 min 41 s |
+| Billed: from the VM running to the VM gone | 7 min 07 s (427 s) |
+
+| Cost | USD |
+|------|-----|
+| One run on a Spot VM, 427 s | 0.040 |
+| The same run on demand | 0.078 |
+| The same run on a Spot VM without the T4 | 0.011 |
+| Results of one run in Cloud Storage: 24.9 MB, kept 90 days | 0.0005 per month |
+| A weekly run, 4.3 runs a month, with 13 runs kept | 0.18 per month |
+| The GitHub Actions job that starts and waits for the VM, about 8.5 minutes | 0, free for a public repository |
+
+- The T4 is 73 % of the hourly price, but the model does not use it: the MLflow run logged
+  `system/gpu_0_utilization_percentage` at 0 % in all 88 samples and 453 MiB of GPU memory in use. TF-IDF with
+  logistic regression trains on the CPU.
+- 59 % of the time is fixed overhead around the pipeline: booting, the driver, three container images and deleting the VM.
+  A custom VM image with all of them already in it would save about 2.7 minutes, or 0.015 USD per run, which does not
+  pay for building and keeping that image up to date.
+- On the n1 VM the pipeline took 3 min 07 s, on the local kind cluster 71 s: the n1 vCPUs are older and slower, and
+  this run also sent system metrics to MLflow.
+- A Spot VM costs half as much, but Google can take it back at any time and it may not be available. The first run
+  found no Spot T4 in either `europe-central2` zone, so the workflow tries T4 zones in three more European regions.
+  A run stopped this way loses at most its 0.04 USD and is started again; the VM is deleted, never left running.
+  Every VM is deleted after 2 hours at the latest (`max_run_duration`), which caps one run at 0.68 USD on a Spot VM.
+
 ## Managed and self-managed
 
 | Option | Setup | Running it | Catch |
@@ -85,7 +137,8 @@ How the Autopilot sum is built:
 - The API replicas keep no state, so they can run as Spot pods: 7.67 instead of 25.54 a month, which brings the
   Autopilot sum to 93.56. The HPA minimum of 2 and `maxUnavailable: 0` keep the service up when one pod is taken
   away.
-- A GPU is not worth renting: one training run takes about a minute on CPU and costs $0.002.
+- The T4 is 73 % of the price of a GPU training run and sits idle. Running the same workflow without the T4 would
+  cost 0.011 instead of 0.040 USD per run.
 
 ## Decision
 
