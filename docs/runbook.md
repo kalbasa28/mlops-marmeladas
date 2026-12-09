@@ -248,6 +248,9 @@ For about a second after `rollout status` returns, an old pod can still answer.
 
 | Part | Owner |
 |------|-------|
-| API and cluster | |
-| Model and data | |
-| CI/CD | kalbasa28 |
+| API and cluster | Lukas (lukasja111) |
+| Model and data | Lukas (lukasja111) |
+| CI/CD | Lukas (lukasja111) |
+| Google Cloud (DVC remote, GPU training) | Rokas (kalbasa28) |
+| Model card | Rokas (kalbasa28) |
+| Requirements and architecture | Nojus (nojusbuc) |

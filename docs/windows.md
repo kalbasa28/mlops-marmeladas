@@ -116,7 +116,13 @@ $vars = terraform -chdir=terraform/gcs output -json gpu_workflow_variables | Out
 $vars.PSObject.Properties | ForEach-Object { gh variable set $_.Name --body $_.Value }
 ```
 
-To browse a run in MLflow locally, type the `mlflow server` command on one line: PowerShell has no `\` at the end of a line.
+To bring a run into the team MLflow server, download its folder and import the local copy:
+
+```powershell
+$env:MLFLOW_TRACKING_URI = "http://127.0.0.1:5001"
+gcloud storage cp --recursive "gs://<project_id>-training-runs/gpu-train-<run id>-<attempt>" .
+python src/import_gpu_run.py "gpu-train-<run id>-<attempt>"
+```
 
 ## 11. Training as a Kubernetes Job
 
