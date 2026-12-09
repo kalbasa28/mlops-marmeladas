@@ -449,6 +449,15 @@ The retraining is a normal `dvc repro --force`, so the working tree must be comm
 reads `data/raw`, not the batch, so on unchanged data the new version has the same metrics. Afterwards commit
 `dvc.lock`, `metrics.json` and `models/run_id.txt`, so the repository names the new run.
 
+## Stop and clean up
+
+```bash
+kind delete cluster --name mlops
+```
+
+This deletes the cluster, including all MLflow runs and artifacts. Quitting Docker Desktop instead only pauses it:
+after a restart the cluster, PostgreSQL and MLflow come back with all runs.
+
 ## Ports
 
 More detailed info at [docs/architecture.md](docs/architecture.md#ports).
@@ -473,15 +482,6 @@ More detailed info at [docs/architecture.md](docs/architecture.md#ports).
 | Live path: drift | `simulate_drift.py`, the Evidently report, `src/heal.py` | Lukas (lukasja111) |
 | Governance artefact | `docs/model-card.md` and one traceability row | Rokas (kalbasa28) |
 | GPU training on Google Cloud | the workflow run and the imported run in MLflow | Rokas (kalbasa28) |
-
-## Stop and clean up
-
-```bash
-kind delete cluster --name mlops
-```
-
-This deletes the cluster, including all MLflow runs and artifacts. Quitting Docker Desktop instead only pauses it:
-after a restart the cluster, PostgreSQL and MLflow come back with all runs.
 
 ## Troubleshooting
 
