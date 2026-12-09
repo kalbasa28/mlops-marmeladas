@@ -1,4 +1,4 @@
--r requirements-model.txt
+-r model.txt
 fastapi==0.163.1
 uvicorn==0.54.0
 prometheus-client==0.26.0

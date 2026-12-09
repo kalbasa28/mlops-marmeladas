@@ -106,7 +106,7 @@ are really toxic.
 
 The most important result is the fairness gap. A harmless comment that mentions an identity is about five times more
 likely to be flagged than a harmless comment in general. The identity group in the test data has 3,876 harmless
-comments.
+comments: the ones whose text has one of 10 identity words or its plural.
 
 A few examples we tested on the running service show the same picture. "You are a stupid idiot." gets a score of
 1.00. "You are a stup1d id1ot." gets 0.71 and is not flagged. "I am a gay man and I liked this article." gets 0.95
@@ -125,8 +125,8 @@ People stay in control. The model never removes anything by itself. A new model 
 person approves it with `promote.py`. The name and time of the approval are saved with the version.
 
 Privacy is protected. A comment can mention a real person, so we treat comment text as personal data. The service
-does not store or log any comment text. It only keeps counts, lengths and probabilities. A test checks that no
-comment text ends up in the metrics or logs.
+does not store or log any comment text. It only keeps counts, lengths and probabilities. Tests check that no
+comment text ends up in the metrics, the logs or the saved drift reports.
 
 The model can be tricked. People can get past it with creative spelling. It should never be presented as a guarantee
 that all toxic comments are found.
@@ -134,13 +134,14 @@ that all toxic comments are found.
 ## 9. Limitations and recommendations
 
 The model reads single words and ignores context. It misses sarcasm, and it can flag a comment that only quotes an
-insult.
+insult. One such pair of comments is kept as a test that is expected to fail (`test_disguised_insult_and_thanks` in
+`tests/test_model_quality.py`).
 
 We cannot measure accuracy live, because the service does not get the correct answers back. Instead, we watch the
 share of comments that the model flags. If it moves far from normal, the alert `ToxicityPredictionShift` fires. We
 also check for drift with an Evidently report in `src/drift.py`.
 
-When drift is found, `src/heal.py` can retrain the model. The new version must pass the quality gate, and a person
+When drift is found, `src/heal.py` can retrain the model on the data in `data/raw`. The new version must pass the quality gate, and a person
 must approve it. If a new version turns out to be worse, we can switch back to the previous one in under two minutes.
 The steps are in `docs/runbook.md`.
 

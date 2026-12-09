@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: '3.14'
 
-      - run: pip install -r requirements-dev.txt
+      - run: pip install -r requirements/dev.txt
 
       - run: ruff check --output-format github .
 
@@ -46,7 +46,7 @@ jobs:
         with:
           python-version: '3.14'
 
-      - run: pip install -r requirements.txt -r requirements-api.txt -r requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements/api.txt -r requirements/dev.txt
 
       - run: pytest -v
 
@@ -67,7 +67,7 @@ jobs:
         with:
           python-version: '3.14'
 
-      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements/dev.txt
 
       - name: Download the raw data at the pinned revision (sha256 checked)
         run: python src/fetch_data.py
@@ -172,7 +172,7 @@ jobs:
         if: matrix.image == 'api'
         run: |
           docker run -d --name api -v "$PWD/model:/model:ro" -e MODEL_URI=/model -p 8000:8000 mlops-image:ci
-          pip install -r requirements-dev.txt
+          pip install -r requirements/dev.txt
           API_URL=http://127.0.0.1:8000 pytest -v --noconftest tests/test_e2e.py || { docker logs api; exit 1; }
 
       - name: Trivy gate - block publishing on fixable CRITICAL vulnerabilities
@@ -262,6 +262,12 @@ jobs:
 
       - name: Commit the new image tags to main
         run: |
+          # main moved on while this run was building: the newer run pins its own images
+          git fetch --quiet origin main
+          if [ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::notice::main moved on since this run started, nothing pinned"
+            exit 0
+          fi
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           tag="sha-${GITHUB_SHA:0:12}"
           sed -i -E "s|image: $image:sha-[0-9a-z]+|image: $image:$tag|" k8s/train-job.yaml

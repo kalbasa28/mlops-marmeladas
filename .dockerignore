@@ -1,7 +1,7 @@
 *
 !src/*.py
 !params.yaml
-!requirements-train.txt
+!requirements/train.txt
 !data/raw.dvc
-!requirements-api.txt
-!requirements-model.txt
+!requirements/api.txt
+!requirements/model.txt

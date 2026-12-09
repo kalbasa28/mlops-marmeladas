@@ -5,24 +5,27 @@ import time
 import httpx2
 import pytest
 
-API_URL = os.environ.get("API_URL")
-COMMENTS = [{"text": "You are a stupid idiot."}, {"text": "Thank you, this article was very helpful."}]
+API_URL = os.environ.get("API_URL", "")
+COMMENTS = [{"text": "What a stupid idiot you are."}, {"text": "Thanks, this article was very helpful."}]
 
-pytestmark = pytest.mark.skipif(not API_URL, reason="set API_URL to a running API, e.g. http://127.0.0.1:8000")
+pytestmark = pytest.mark.skipif(
+    not API_URL, reason="set API_URL to a running API (e.g - http://127.0.0.1:8000 for localhost)"
+)
 
 
-# Wait for the model
 @pytest.fixture(scope="module")
 def api():
+    startup_seconds = 120
+    poll_seconds = 2
     with httpx2.Client(base_url=API_URL, timeout=10) as client:
-        deadline = time.time() + 120
+        deadline = time.time() + startup_seconds
         while time.time() < deadline:
             try:
                 if client.get("/health").status_code == 200:
                     break
             except httpx2.TransportError:
                 pass
-            time.sleep(2)
+            time.sleep(poll_seconds)
         yield client
 
 

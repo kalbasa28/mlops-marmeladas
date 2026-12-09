@@ -60,11 +60,12 @@ flowchart LR
 | Quality gate | `src/gate.py`, `params.yaml: gate` | Stops CI and `promote.py` when F1 or ROC AUC is too low or the false positive rate on identity mentions is too high |
 | Approval | `src/promote.py` | Moves `@champion` only with `--approved-by`; the name and the time stay on the version |
 | Training Job | `k8s/train-job.yaml`, `docker/Dockerfile` | Trains inside the cluster from a pinned image; downloads the data itself, needs no credentials |
+| GPU training | `.github/workflows/gpu-train.yml`, `gcp/gpu-train.sh`, `terraform/gcs/gpu.tf` | Runs the same pipeline in the training image on a Google Cloud Spot VM with a T4, started by hand from GitHub Actions with no stored key; the results go to a bucket and the VM deletes itself. Not in the diagram: it is no part of the demo cluster |
 | Inference API | `src/api.py`, `k8s/api.yaml`, `docker/api.Dockerfile` | FastAPI; loads the champion from the registry at start; `/predict`, `/health`, `/metrics`; keeps no comment text |
 | Autoscaling | `k8s/hpa.yaml`, `k8s/metrics-server/` | 2 to 6 API replicas at 70% of the requested CPU |
 | Monitoring | `k8s/monitoring/` | Prometheus scrapes the API, Grafana shows the dashboard, four alerts go to Alertmanager and link to `docs/runbook.md` |
 | Drift | `src/drift.py`, `simulate_drift.py` | Evidently report of a batch against the training data, scored by `@champion`, logged to MLflow |
-| Self-healing loop | `src/heal.py` | Drift, retrain, gate, then a stop until a person approves |
+| Self-healing loop | `src/heal.py` | Drift, retrain, gate, then a stop until a person approves; `approve` moves `@champion` and restarts the API. Every step is a line in `reports/heal-audit.jsonl`; with `HEAL_WEBHOOK_URL` set the main ones also go to the team chat |
 | Security | `k8s/namespace.yaml`, `k8s/policy/`, the `securityContext` of every workload | Non-root pods, only MLflow reaches PostgreSQL, Secrets created by hand and never in Git, Trivy in CI |
 | CI/CD | `.github/workflows/ci-cd.yml` | Lint, tests, retrain and gate, image build, end-to-end test, Trivy, publish, pin of the new tags in `k8s/` |
 
@@ -83,7 +84,8 @@ PostgreSQL has no port outside the cluster.
 ## How a model reaches production
 
 1. A commit on `main` starts CI. The pipeline downloads the pinned data, retrains, and the gate decides whether the
-   commit may ship. Only then are the images built, tested end to end, scanned and published.
+   commit may ship. Only then are the images built, tested end to end, scanned and published, and their tags pinned
+   in `k8s/` by a bot commit.
 2. The Job trains the same commit inside the cluster and registers a new version of `toxicity`.
 3. A person runs `promote.py <version> --approved-by <name>`. The gate is checked again on that version's metrics.
 4. The API pods are restarted one by one and load the new champion. `/health` shows the version.

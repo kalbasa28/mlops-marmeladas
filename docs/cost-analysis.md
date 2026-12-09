@@ -74,10 +74,11 @@ How the Autopilot sum is built:
 
 ## GPU training on a Spot VM (measured)
 
-`.github/workflows/gpu-train.yml` runs the whole pipeline on an `n1-standard-4` Spot VM with one T4 in
-`europe-central2`, then deletes the VM (`terraform/gcs/gpu.tf`). The prices below are from the Cloud Billing catalog
-for Warsaw, read on 2026-12-08. The times are from run `gpu-train-48133535351-1` on 2026-12-08: the VM's startup log
-in Cloud Logging and the `instances.insert`/`instances.delete` entries of the Compute Engine audit log.
+`.github/workflows/gpu-train.yml` runs the whole pipeline on an `n1-standard-4` Spot VM with one T4, then deletes the
+VM (`terraform/gcs/gpu.tf`). It asks for the VM in `europe-central2` first and, when no Spot T4 is free there, in
+three more European regions. The prices below are from the Cloud Billing catalog for Warsaw (`europe-central2`), read
+on 2026-12-08. The times are from run `gpu-train-48133535351-1` on 2026-12-08: the VM's startup log in Cloud Logging
+and the `instances.insert`/`instances.delete` entries of the Compute Engine audit log.
 
 | Part of the VM | Spot, USD per hour | On demand, USD per hour |
 |----------------|--------------------|-------------------------|
@@ -115,8 +116,9 @@ Where the time of one run goes:
 - 59 % of the time is fixed overhead around the pipeline: booting, the driver, three container images and deleting the VM.
   A custom VM image with all of them already in it would save about 2.7 minutes, or 0.015 USD per run, which does not
   pay for building and keeping that image up to date.
-- On the n1 VM the pipeline took 3 min 07 s, on the local kind cluster 71 s: the n1 vCPUs are older and slower, and
-  this run also sent system metrics to MLflow.
+- On the n1 VM the pipeline took 3 min 07 s with the data download. The Job on the local kind cluster, which also
+  downloads the data, took 94 s and 95 s (NFR-19 in [requirements.md](requirements.md)); `dvc repro --force` on data
+  already on disk took 71 s (NFR-03). The n1 vCPUs are older and slower.
 - A Spot VM costs half as much, but Google can take it back at any time and it may not be available. The first run
   found no Spot T4 in either `europe-central2` zone, so the workflow tries T4 zones in three more European regions.
   A run stopped this way loses at most its 0.04 USD and is started again; the VM is deleted, never left running.

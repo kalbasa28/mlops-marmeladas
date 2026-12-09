@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +20,8 @@ RUN_ID_FILE = "models/run_id.txt"
 # Share of drifted columns that counts as drift
 DRIFT_SHARE = 0.5
 MAX_RETRAINS_PER_DAY = 3
+# Steps that send a message
+NOTIFY = ("blocked", "retrain_failed", "gate_failed", "pending_approval", "deployed")
 
 
 # One JSON line per step
@@ -28,6 +31,25 @@ def audit(step: str, **details) -> None:
     with AUDIT_LOG.open("a", newline="\n") as f:
         f.write(json.dumps(entry) + "\n")
     print(json.dumps(entry))
+    if step in NOTIFY:
+        notify(step, details)
+
+
+# Message to the team chat, only with HEAL_WEBHOOK_URL
+def notify(step: str, details: dict) -> None:
+    url = os.environ.get("HEAL_WEBHOOK_URL")
+    if not url:
+        return
+    text = f"Self-healing {step}: " + ", ".join(f"{key}={value}" for key, value in details.items())
+    request = urllib.request.Request(
+        url, data=json.dumps({"text": text}).encode(), headers={"Content-Type": "application/json"}
+    )
+    # A chat that is down never stops the loop
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            response.read()
+    except OSError as error:
+        print(f"Message not sent: {error}")
 
 
 def retrains_today() -> int:
@@ -38,7 +60,7 @@ def retrains_today() -> int:
     return sum(entry["step"] == "retrain" and entry["at"].startswith(today) for entry in entries)
 
 
-# Late import, Evidently is optional
+# Late import, only check needs Evidently
 def drift_report(batch: str, name: str) -> dict[str, float]:
     from drift import run
 

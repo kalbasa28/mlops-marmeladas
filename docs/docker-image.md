@@ -5,8 +5,8 @@ on the machine that runs kind.
 
 | Image | Dockerfile | What runs in it | Packages |
 |---|---|---|---|
-| Training | `docker/Dockerfile` | The Job `train`: `src/fetch_data.py` in the init container, then `prepare_data.py`, `train.py` and `evaluate.py` once | `requirements-train.txt` |
-| API | `docker/api.Dockerfile` | `uvicorn api:app` on port 8000 | `requirements-api.txt` |
+| Training | `docker/Dockerfile` | The Job `train`: `src/fetch_data.py` in the init container, then `prepare_data.py`, `train.py` and `evaluate.py` once | `requirements/train.txt` |
+| API | `docker/api.Dockerfile` | `uvicorn api:app` on port 8000 | `requirements/api.txt` |
 | MLflow server | `docker/mlflow-server.Dockerfile` | `mlflow server` with the PostgreSQL driver | `ghcr.io/mlflow/mlflow:v3.17.1` plus `psycopg2-binary` |
 
 The training and API images:
@@ -20,6 +20,9 @@ The training image holds `params.yaml`, `src/` and `data/raw.dvc`, whose md5 bec
 holds no data, no model and no DVC: the init container downloads the raw files and the model goes to MLflow. The API
 image holds only `src/api.py` and loads the model from MLflow at start.
 
+The training image also runs the pipeline on the Google Cloud GPU VM (`gcp/gpu-train.sh`). It holds `nvidia-ml-py`
+for that, so MLflow can log the GPU's use.
+
 ## Build
 
 ```bash
@@ -32,17 +35,17 @@ Build from a clean working tree, so the commit in the label is the code in the i
 
 ## Size
 
-From the Trivy reports of CI run 47677660575 (`Metadata.Size`, commit `8f4dc3f`); the MLflow server image from the kind
+From the Trivy reports of CI run 48157156780 (`Metadata.Size`, commit `b9db867`); the MLflow server image from the kind
 node (`status.images` of `kubectl get node`).
 
 | Image | amd64 | arm64 |
 |---|---:|---:|
-| Training | 670 MB | 715 MB |
+| Training | 670 MB | 716 MB |
 | API | 512 MB | 571 MB |
 | MLflow server | 963 MB | not built |
 
 Both CI images use `mlflow-skinny`, not the full `mlflow` with its server and UI. Until 2026-12-06 the training image
-also held `dvc` and `dvc-gs`, which nothing in it ran: its venv had 144 Python packages, now it has 55, and the image
+also held `dvc` and `dvc-gs`, which nothing in it ran: its venv had 144 Python packages, now it has 56, and the image
 built with them on the kind node was 760 MB.
 
 ## Trivy scan
@@ -50,12 +53,12 @@ built with them on the kind node was 760 MB.
 The `build` job scans both CI images on both architectures with Trivy 0.75.0. A CRITICAL finding with a fix stops the
 job before anything is pushed. The full report with all severities is the artifact `trivy-<image>-<arch>`.
 
-CI run 47677660575, 2026-12-06, with the same counts on amd64 and arm64:
+CI run 48157156780, 2026-12-08, with the same counts on amd64 and arm64:
 
 | Image | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | With a fix |
 |---|---:|---:|---:|---:|---:|---:|
-| Training | 0 | 47 | 66 | 72 | 11 | 2 |
-| API | 0 | 47 | 66 | 72 | 11 | 2 |
+| Training | 0 | 47 | 66 | 72 | 12 | 2 |
+| API | 0 | 47 | 66 | 72 | 12 | 2 |
 
 The 47 HIGH findings are 11 CVEs in Debian 13.8 packages (util-linux, ncurses, systemd, libacl1, SQLite, perl-base),
 none with a fixed Debian version yet. `apt-get upgrade` runs at build time, so a rebuild picks up fixes when Debian

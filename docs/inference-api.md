@@ -46,7 +46,7 @@ curl 127.0.0.1:8000/health
 Without a cluster, export the model of the last training run and serve the folder:
 
 ```bash
-pip install -r requirements-api.txt
+pip install -r requirements/api.txt
 python src/export_model.py /tmp/model
 MODEL_URI=/tmp/model uvicorn --app-dir src api:app --port 8000
 ```
