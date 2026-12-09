@@ -260,13 +260,18 @@ uploads everything to `gs://<project_id>-training-runs/gpu-train-<run id>/` and 
 fails. The job summary shows `metrics.json`, and the run's MLflow record includes GPU usage (`system/gpu_*`). The VM's
 output is in Cloud Logging while it runs.
 
-To browse a run in MLflow locally:
+To bring a run into the team MLflow server in the cluster:
 
 ```bash
-gcloud storage cp --recursive gs://<project_id>-training-runs/gpu-train-<run id> .
-mlflow server --port 5002 --backend-store-uri sqlite:///gpu-train-<run id>/mlflow.db \
-  --artifacts-destination gpu-train-<run id>/artifacts
+export MLFLOW_TRACKING_URI=http://127.0.0.1:5001
+python src/import_gpu_run.py gs://<project_id>-training-runs/gpu-train-<run id>-<attempt>
 ```
+
+`src/import_gpu_run.py` downloads the folder and recreates the run in the experiment `toxicity-gpu`: params, tags, the
+full metric history (with `system/gpu_*`), datasets, `eval/*` artifacts, the VM's `train.log`, `nvidia-smi.txt` and
+`metrics.json` under `gpu_vm/`, and the logged model. It registers the model as a new version of `toxicity`, tagged
+`gpu_train.source`, but does not move `@champion`. Promote it with `src/promote.py <version>` like any other version.
+Running it again for the same folder does nothing (the run is found by its `gpu_train.source_run_id` tag).
 
 ## 11. Training as a Kubernetes Job
 
