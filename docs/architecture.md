@@ -60,7 +60,7 @@ flowchart LR
 | Quality gate | `src/gate.py`, `params.yaml: gate` | Stops CI and `promote.py` when F1 or ROC AUC is too low or the false positive rate on identity mentions is too high |
 | Approval | `src/promote.py` | Moves `@champion` only with `--approved-by`; the name and the time stay on the version |
 | Training Job | `k8s/train-job.yaml`, `docker/Dockerfile` | Trains inside the cluster from a pinned image; downloads the data itself, needs no credentials |
-| GPU training | `.github/workflows/gpu-train.yml`, `gcp/gpu-train.sh`, `terraform/gcs/gpu.tf` | Runs the same pipeline in the training image on a Google Cloud Spot VM with a T4, started by hand from GitHub Actions with no stored key; the results go to a bucket and the VM deletes itself. Not in the diagram: it is no part of the demo cluster |
+| GPU training | `.github/workflows/gpu-train.yml`, `gcp/gpu-train.sh`, `terraform/gcs/gpu.tf` | Runs the same pipeline in the training image on a Google Cloud Spot VM with a T4, started by hand from GitHub Actions with no stored key; the results go to a bucket and the VM deletes itself; `src/import_gpu_run.py` copies a run from the bucket into the cluster MLflow and registers its model. Not in the diagram: it is no part of the demo cluster |
 | Inference API | `src/api.py`, `k8s/api.yaml`, `docker/api.Dockerfile` | FastAPI; loads the champion from the registry at start; `/predict`, `/health`, `/metrics`; keeps no comment text |
 | Autoscaling | `k8s/hpa.yaml`, `k8s/metrics-server/` | 2 to 6 API replicas at 70% of the requested CPU |
 | Monitoring | `k8s/monitoring/` | Prometheus scrapes the API, Grafana shows the dashboard, four alerts go to Alertmanager and link to `docs/runbook.md` |
