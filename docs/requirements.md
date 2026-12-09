@@ -1,4 +1,4 @@
-# Toxic Comment Detection Pipeline - Requirements v2.6
+# Toxic Comment Detection Pipeline - Requirements v2.7
 
 Date: 2026-12-09 | Authors: kalbasa28, lukasja111, nojusbuc
 
@@ -181,6 +181,7 @@ cluster were measured on 2026-12-06 on the same machine, with images built from 
 | Data contract (FR-01) | `src/contract.py`; `tests/test_data_contract.py` | `test`, `pipeline` | Test results; `prepare` stops on a failed check |
 | Model behaviour (FR-02) | `tests/test_model_quality.py` | `pipeline` | Test results |
 | End to end (FR-10, FR-13) | `tests/test_e2e.py` | `build` | Test results against the built API image |
+| GPU runs on the team server | `src/import_gpu_run.py`; `tests/test_import_gpu_run.py` | `test` | Test results; the run in experiment `toxicity-gpu` with its `gpu_train.source` tag |
 
 ## 5. Change history
 
@@ -200,3 +201,4 @@ cluster were measured on 2026-12-06 on the same machine, with images built from 
 | 2.4     | 2026-12-06 | lukasja111 | First green CI run on the team repo (47677660575, branch `dev`, commit `8f4dc3f`): NFR-15, NFR-20, NFR-21 and NFR-32 measured, NFR-23 up to the build. The end-to-end step runs pytest with `--noconftest`. |
 | 2.5     | 2026-12-07 | nojusbuc | Simplifications: the namespace enforces the Pod Security Standard `restricted` instead of a CEL admission policy (FR-19, NFR-30, measured again; `:latest` images are no longer refused); the `promtool` unit test of the alert rules and its CI step are removed (NFR-26); the API has no `/livez`, its liveness probe uses `/health` (NFR-20 test count). |
 | 2.6     | 2026-12-09 | lukasja111 | After the merge into `main`: NFR-23 measured on four merges; NFR-22 keeps its local red run only. GPU training on a Google Cloud Spot VM, started from GitHub Actions, with its measured cost in `docs/cost-analysis.md` (kalbasa28). The self-healing loop can send a message to `HEAL_WEBHOOK_URL` (FR-20); `tests/test_drift.py` runs the drift report in CI (NFR-27, NFR-28, NFR-20 test count); the measured values name training run `fdd707db`; the requirement files moved to `requirements/`. FR-12, FR-13 and the check of NFR-22 say what CI does today. |
+| 2.7     | 2026-12-09 | kalbasa28 | GPU training runs are copied from the bucket into the team MLflow server with `src/import_gpu_run.py` (run, metric history, logged model, a new version of `toxicity`); tested in CI by `tests/test_import_gpu_run.py`. |
