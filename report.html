@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Toxic Comment Detection Report</title>
+<style>
+  @page {
+    size: A4;
+    margin: 14mm 15mm 14mm 15mm;
+    @bottom-right { content: counter(page) " / " counter(pages); font: 8pt sans-serif; color: #666; }
+  }
+  body { font: 9.6pt/1.36 "Helvetica Neue", Arial, sans-serif; color: #111; margin: 0; }
+  h1 { font-size: 15pt; margin: 0 0 1mm; }
+  h2 { font-size: 11pt; margin: 3.2mm 0 1.2mm; border-bottom: 0.4pt solid #999; padding-bottom: 0.6mm; }
+  h3 { font-size: 9.8pt; margin: 2.2mm 0 0.8mm; }
+  p { margin: 0 0 1.6mm; }
+  ol { margin: 0 0 1.6mm; padding-left: 4.5mm; }
+  li { margin: 0 0 0.5mm; }
+  .meta { color: #444; font-size: 8.6pt; margin-bottom: 2mm; }
+  table { border-collapse: collapse; width: 100%; margin: 1mm 0 2mm; font-size: 8.4pt; line-height: 1.25; }
+  th, td { border: 0.4pt solid #aaa; padding: 0.7mm 1.3mm; vertical-align: top; text-align: left; }
+  th { background: #eef1f4; }
+  td.n { text-align: right; white-space: nowrap; }
+  .ok { color: #176b2c; font-weight: bold; }
+  .part { color: #8a5a00; font-weight: bold; }
+  code { font-family: Menlo, "DejaVu Sans Mono", monospace; font-size: 8.2pt; }
+  figure { margin: 1mm 0 2.5mm; break-inside: avoid; }
+  figure img { display: block; width: 100%; border: 0.4pt solid #aaa; }
+  figcaption { font-size: 8.2pt; color: #444; margin-top: 0.8mm; }
+  svg { width: 100%; height: auto; }
+  svg text { font-family: "Helvetica Neue", Arial, sans-serif; }
+</style>
+</head>
+<body>
+
+<h1>Toxic comment detection for a news site's moderation queue</h1>
+<div class="meta">
+  MLOps course, team project ·
+  Rokas Makaveckas, Lukas Jasiulionis, Nojus Matas Bučevičius ·
+  repository <code>github.com/kalbasa28/mlops-marmeladas</code>, tag <code>team-final</code> · 2026-12-09
+</div>
+
+<h2>1. Problem and requirements</h2>
+<p>
+  A news site gets more comments than its moderators can read. Our service scores every new comment so that moderators
+  see the likely toxic ones first. A person still decides what is removed.
+</p>
+<p>
+  Only 8 % of the comments are toxic, so we measure F1 of the toxic class (at least 0.60) and ROC AUC (at least 0.93)
+  instead of accuracy. Harmless comments that name an identity may be flagged at most 35 % of the time.
+  <code>docs/requirements.md</code> has 20 functional and 34 non-functional requirements, each with a test or a
+  measurement in the traceability matrix.
+</p>
+
+<h2>2. Methodology</h2>
+<p>
+  The data is <code>google/civil_comments</code> from Hugging Face (CC0), pinned to one revision and versioned with
+  DVC. A data contract with 11 checks stops the pipeline when the data looks wrong. The model is TF-IDF with logistic
+  regression, tuned with Optuna. The whole pipeline runs in 71 seconds on a laptop CPU.
+</p>
+<p>
+  MLflow in the cluster tracks every run with its git commit and data version. A quality gate stops CI and
+  <code>promote.py</code> when a model misses the limits in <code>params.yaml</code>. The API serves the registry
+  version with the alias <code>@champion</code>, and only a named person can move it. As the extended part we built a
+  self-healing loop, a GPU training run on Google Cloud and a cost analysis.
+</p>
+
+<h2>3. Architecture</h2>
+<figure>
+<svg viewBox="0 0 1000 590" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Architecture of the system">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <style>
+      .grp { fill: #f6f8fa; stroke: #8a9099; stroke-width: 1.2; }
+      .ns { fill: #ffffff; stroke: #a8b0ba; stroke-width: 1; stroke-dasharray: 4 3; }
+      .box { fill: #e8f0fb; stroke: #4a6fa5; stroke-width: 1.2; }
+      .box2 { fill: #eaf6ec; stroke: #4c8a57; stroke-width: 1.2; }
+      .box3 { fill: #fbf1e4; stroke: #b07a2f; stroke-width: 1.2; }
+      .t { font-size: 13px; fill: #111; text-anchor: middle; }
+      .tb { font-size: 13px; font-weight: bold; fill: #111; text-anchor: middle; }
+      .g { font-size: 13px; font-weight: bold; fill: #333; }
+      .l { font-size: 11.5px; fill: #333; }
+      .lc { font-size: 11.5px; fill: #333; text-anchor: middle; }
+      .ln { stroke: #333; stroke-width: 1.3; fill: none; marker-end: url(#a); }
+      .ld { stroke: #333; stroke-width: 1.3; fill: none; marker-end: url(#a); stroke-dasharray: 5 3; }
+    </style>
+  </defs>
+
+  <!-- top band: outside the cluster -->
+  <rect class="box3" x="10" y="45" width="125" height="50" rx="4"/>
+  <text class="tb" x="72" y="66">Cloud Storage</text>
+  <text class="t" x="72" y="84">DVC remote</text>
+  <text class="lc" x="72" y="112">dvc push / pull</text>
+
+  <rect class="grp" x="155" y="8" width="315" height="142" rx="6"/>
+  <text class="g" x="165" y="25">Developer machine</text>
+  <rect class="box" x="168" y="44" width="140" height="70" rx="4"/>
+  <text class="tb" x="238" y="66">DVC pipeline</text>
+  <text class="t" x="238" y="84">prepare, train,</text>
+  <text class="t" x="238" y="100">evaluate</text>
+  <rect class="box" x="320" y="44" width="140" height="70" rx="4"/>
+  <text class="tb" x="390" y="66">promote.py</text>
+  <text class="t" x="390" y="84">heal.py, drift.py</text>
+  <text class="t" x="390" y="100">reproduce.py</text>
+
+  <rect class="grp" x="490" y="8" width="320" height="142" rx="6"/>
+  <text class="g" x="800" y="25" text-anchor="end">GitHub</text>
+  <rect class="box" x="502" y="46" width="296" height="40" rx="4"/>
+  <text class="tb" x="650" y="62">CI/CD workflow</text>
+  <text class="lc" x="650" y="78">lint, test, retrain + quality gate, build, E2E, Trivy</text>
+  <rect class="box" x="560" y="98" width="180" height="42" rx="4"/>
+  <text class="tb" x="650" y="115">GHCR</text>
+  <text class="t" x="650" y="132">train and API images</text>
+
+  <rect class="box3" x="830" y="40" width="160" height="62" rx="4"/>
+  <text class="tb" x="910" y="61">Hugging Face</text>
+  <text class="t" x="910" y="78">civil_comments,</text>
+  <text class="t" x="910" y="94">pinned revision</text>
+
+  <rect class="box3" x="12" y="255" width="106" height="40" rx="4"/>
+  <text class="tb" x="65" y="280">Client</text>
+  <text class="lc" x="65" y="312">POST /predict</text>
+  <text class="lc" x="65" y="326">port 8000</text>
+
+  <!-- kind cluster -->
+  <rect class="grp" x="140" y="172" width="850" height="408" rx="6"/>
+  <text class="g" x="150" y="572">kind cluster on the local machine</text>
+
+  <rect class="ns" x="152" y="200" width="572" height="352" rx="4"/>
+  <text class="l" x="162" y="544">namespace mlops · Pod Security restricted · NetworkPolicy</text>
+  <rect class="box" x="170" y="250" width="140" height="50" rx="4"/>
+  <text class="tb" x="240" y="270">Service api</text>
+  <text class="t" x="240" y="288">NodePort 30800</text>
+  <rect class="box" x="365" y="250" width="160" height="50" rx="4"/>
+  <text class="tb" x="445" y="270">API pods (FastAPI)</text>
+  <text class="lc" x="445" y="288">/predict /health /metrics</text>
+  <rect class="box" x="575" y="250" width="135" height="50" rx="4"/>
+  <text class="tb" x="642" y="270">HPA</text>
+  <text class="lc" x="642" y="288">2 to 6 replicas</text>
+  <rect class="box" x="170" y="415" width="140" height="60" rx="4"/>
+  <text class="tb" x="240" y="436">Job train</text>
+  <text class="lc" x="240" y="453">downloads the data,</text>
+  <text class="lc" x="240" y="467">runs the pipeline</text>
+  <rect class="box" x="365" y="415" width="160" height="60" rx="4"/>
+  <text class="tb" x="445" y="436">MLflow</text>
+  <text class="lc" x="445" y="453">tracking + registry</text>
+  <text class="lc" x="445" y="467">alias @champion</text>
+  <rect class="box" x="575" y="415" width="135" height="60" rx="4"/>
+  <text class="tb" x="642" y="436">PostgreSQL</text>
+  <text class="lc" x="642" y="453">only MLflow</text>
+  <text class="lc" x="642" y="467">may connect</text>
+
+  <rect class="ns" x="738" y="200" width="240" height="352" rx="4"/>
+  <text class="l" x="748" y="544">namespace monitoring</text>
+  <rect class="box2" x="758" y="230" width="200" height="50" rx="4"/>
+  <text class="tb" x="858" y="250">Grafana</text>
+  <text class="lc" x="858" y="268">dashboard</text>
+  <rect class="box2" x="758" y="310" width="200" height="50" rx="4"/>
+  <text class="tb" x="858" y="330">Prometheus</text>
+  <text class="lc" x="858" y="348">4 alert rules</text>
+  <rect class="box2" x="758" y="390" width="200" height="50" rx="4"/>
+  <text class="tb" x="858" y="410">Alertmanager</text>
+  <text class="lc" x="858" y="428">each alert links to the runbook</text>
+
+  <!-- arrows -->
+  <path class="ln" d="M168,70 L135,70"/>
+  <path class="ln" d="M290,44 L290,33 L530,33 L530,46"/>
+  <text class="l" x="380" y="29">git push</text>
+  <path class="ln" d="M650,86 L650,98"/>
+  <path class="ln" d="M830,62 L798,62"/>
+  <path class="ln" d="M650,140 L650,200"/>
+  <text class="l" x="658" y="166">images sha-&lt;commit&gt;</text>
+  <path class="ln" d="M340,114 L340,430 L365,430"/>
+  <text class="l" x="348" y="163">runs, models, approvals, drift (port 5001)</text>
+  <path class="ln" d="M118,275 L170,275"/>
+  <path class="ln" d="M310,275 L365,275"/>
+  <path class="ld" d="M575,262 L525,262"/>
+  <text class="lc" x="550" y="244">scales</text>
+  <path class="ln" d="M445,300 L445,415"/>
+  <text class="l" x="452" y="372">loads toxicity@champion</text>
+  <text class="l" x="452" y="386">at start</text>
+  <path class="ln" d="M310,445 L365,445"/>
+  <text class="lc" x="337" y="492">run, version</text>
+  <path class="ln" d="M525,445 L575,445"/>
+  <path class="ln" d="M758,335 L545,335 L545,288 L525,288"/>
+  <text class="l" x="580" y="328">scrapes /metrics</text>
+  <path class="ln" d="M858,280 L858,310"/>
+  <path class="ln" d="M858,360 L858,390"/>
+</svg>
+<figcaption>Figure 1. The system as it runs in the demo, the same as in <code>docs/architecture.md</code>.</figcaption>
+</figure>
+<p>
+  A commit on <code>main</code> retrains the model in CI and runs the gate. Only a passing commit gets new images,
+  scanned by Trivy and pinned in <code>k8s/</code>. The model is not in the image, so a rollback only moves the alias.
+  The namespace allows only non-root pods, and only MLflow can reach PostgreSQL.
+</p>
+
+<div style="break-inside: avoid">
+<h2>4. Results</h2>
+<table>
+  <thead><tr><th>Model quality on the test split (96,862 comments)</th><th>Gate</th><th>Measured</th></tr></thead>
+  <tbody>
+    <tr><td>F1 for the toxic class</td><td class="n">&ge; 0.60</td><td class="n"><b>0.637</b></td></tr>
+    <tr><td>ROC AUC</td><td class="n">&ge; 0.93</td><td class="n"><b>0.941</b></td></tr>
+    <tr><td>False positive rate on harmless comments that name an identity</td><td class="n">&le; 0.35</td><td class="n"><b>0.180</b></td></tr>
+    <tr><td>False positive rate on all harmless comments</td><td class="n"></td><td class="n">0.036</td></tr>
+  </tbody>
+</table>
+</div>
+<p>
+  The model passes the gate, but a harmless comment that names an identity is five times more likely to be flagged.
+</p>
+
+<table>
+  <thead><tr><th>Requirement</th><th>Result on the kind cluster</th><th></th></tr></thead>
+  <tbody>
+    <tr><td>Latency (NFR-12)</td><td>p95 2.8 ms with one client, 14 ms with eight</td><td class="ok">met</td></tr>
+    <tr><td>Autoscaling (NFR-29)</td><td>2 to 6 replicas under load and back, 0 errors (Figure 2)</td><td class="ok">met</td></tr>
+    <tr><td>Restart without errors (NFR-16)</td><td>0 of 19,523 requests failed</td><td class="ok">met</td></tr>
+    <tr><td>Rollback (NFR-24)</td><td>24 s</td><td class="ok">met</td></tr>
+    <tr><td>Reproducibility (NFR-06)</td><td>Same metrics when a run is repeated</td><td class="ok">met</td></tr>
+    <tr><td>Red quality gate (NFR-22)</td><td>CI run 48377385072. The gate failed and no image was built</td><td class="ok">met</td></tr>
+    <tr><td>Alerts (NFR-26)</td><td>3 of 4 fired (Figure 3). The API never returned a 5xx, so HighErrorRate did not</td><td class="part">partly</td></tr>
+    <tr><td>Drift (NFR-27)</td><td>5 of 5 columns drifted on a shifted batch, 0 of 5 on a normal one (Figure 4)</td><td class="ok">met</td></tr>
+    <tr><td>Self-healing (NFR-33)</td><td>Retrained on drift, served only after a named approval (Figure 5)</td><td class="ok">met</td></tr>
+    <tr><td>Security (NFR-30 to 32)</td><td>Root pods refused, database closed to other pods, no fixable critical CVE</td><td class="ok">met</td></tr>
+    <tr><td>Cost (NFR-34)</td><td>111 USD a month on GKE Autopilot, over the 100 USD target</td><td class="part">partly</td></tr>
+  </tbody>
+</table>
+
+<figure>
+  <img src="screenshots/grafana.png" alt="Grafana dashboard during the load test">
+  <figcaption>Figure 2. Grafana during a 2 minute load test with 8 clients. 147,781 requests, 0 errors, p95 14 ms.
+    The API scaled from 2 to 6 replicas and back. All screenshots were taken on 2026-12-09.</figcaption>
+</figure>
+<figure>
+  <img src="screenshots/alertmanager.png" alt="Alertmanager with ToxicityPredictionShift firing" style="width: 65%">
+  <figcaption>Figure 3. <code>ToxicityPredictionShift</code> fired 2 min 41 s after shifted comments started arriving.</figcaption>
+</figure>
+<figure>
+  <img src="screenshots/drift.png" alt="Evidently drift report">
+  <figcaption>Figure 4. The Evidently report on the same batch found drift in all 5 columns.</figcaption>
+</figure>
+<figure>
+  <img src="screenshots/mlflow-champion.png" alt="MLflow model version 2 with the champion alias">
+  <figcaption>Figure 5. The self-healing loop retrained the model in 50 s. Version 2 became <code>@champion</code> only
+    after a named approval.</figcaption>
+</figure>
+
+<p>
+  The GPU training run used 0 % of the GPU, because this model trains on the CPU. We could not make the API return
+  errors, so the error alert is still unproven.
+</p>
+
+<h2>5. Governance and conclusions</h2>
+<h3>EU AI Act</h3>
+<p>
+  Ordering a moderation queue is not on the Annex III list, and a person makes every removal decision. In our reading
+  the system is minimal risk. The gate, the human approval, the monitoring and the 24 s rollback address the main risks.
+  The model card (<code>docs/model-card.md</code>, 10 sections) and the threat model give the details.
+</p>
+<h3>Conclusions</h3>
+<p>
+  The system runs on the local cluster from pinned data to a monitored API. Every model passes a gate and a named
+  approval before it is served. The main weakness is the identity gap, so the model should not be used without a
+  person checking its flags.
+</p>
+<h3>Next steps</h3>
+<ol>
+  <li>Reduce the identity gap with more training examples, then lower the gate limit.</li>
+  <li>Collect moderators' decisions, so live accuracy can be measured.</li>
+  <li>Find a way to test the error alert.</li>
+</ol>
+
+</body>
+</html>
