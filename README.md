@@ -513,6 +513,7 @@ reads `data/raw`, not the batch, so on unchanged data the new version has the sa
 
 ## Ports
 
+More detailed info at [docs/architecture.md](docs/architecture.md#ports).
 | Address | Service | Used for |
 |---|---|---|
 | `127.0.0.1:5001` | MLflow | UI, tracking and registry (`MLFLOW_TRACKING_URI`) |
@@ -521,11 +522,10 @@ reads `data/raw`, not the batch, so on unchanged data the new version has the sa
 | `127.0.0.1:9090` | Prometheus | `/alerts` |
 | `127.0.0.1:9093` | Alertmanager | firing alerts |
 
-The NodePort behind each address: [docs/architecture.md](docs/architecture.md#ports).
 
 ## Who demos what
 
-| Part of the defense | What is shown | Who |
+| Item | What is shown | Who |
 |---|---|---|
 | Problem and requirements | the problem and two measured NFRs in `docs/requirements.md` | Nojus (nojusbuc) |
 | Architecture | the diagram in `docs/architecture.md` | Nojus (nojusbuc) |
@@ -535,8 +535,6 @@ The NodePort behind each address: [docs/architecture.md](docs/architecture.md#po
 | Live path: drift | `simulate_drift.py`, the Evidently report, `src/heal.py` | Lukas (lukasja111) |
 | Governance artefact | `docs/model-card.md` and one traceability row | Rokas (kalbasa28) |
 | GPU training on Google Cloud | the workflow run and the imported run in MLflow | Rokas (kalbasa28) |
-
-Questions and the live edit: each of us answers for their own part and edits one file of another member.
 
 ## Stop and clean up
 
