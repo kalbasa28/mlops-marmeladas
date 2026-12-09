@@ -8,6 +8,8 @@ Documents: [requirements](docs/requirements.md), [architecture](docs/architectur
 
 On Windows, use the PowerShell versions of the commands in [docs/windows.md](docs/windows.md).
 
+Lookups: [ports](#ports), [who demos what](#who-demos-what).
+
 ## How to run it
 
 ## 1. Clone and create the Python environment
@@ -22,7 +24,7 @@ pip install -r requirements.txt
 
 Activate the venv (`source .venv/bin/activate`) in every new terminal before running `dvc` or `python`.
 
-With Nix, run `nix-shell` first: `shell.nix` brings Python 3.14, kind, kubectl, Helm and Trivy.
+With Nix, run `nix-shell` first: `shell.nix` brings Python 3.14, kind, kubectl, Helm, Trivy, the GitHub CLI and actionlint.
 
 ## 2. Get the raw data
 
@@ -84,7 +86,7 @@ The last command waits until MLflow answers and prints `OK`. The Service can lag
 - The cluster name must be `mlops`. Docker containers reach MLflow through the node name `mlops-control-plane`.
 - The MLflow server image is built locally and loaded into kind (`kind load`). It is not pulled from a registry.
 - `k8s/kind-config.yaml` pins the node image (Kubernetes 1.35.0) and maps the NodePorts to `127.0.0.1`: MLflow 5001,
-  API 8000, Grafana 3030, Prometheus 9090, Alertmanager 9093.
+  API 8000, Grafana 3030, Prometheus 9090, Alertmanager 9093 (table in [Ports](#ports)).
 - `k8s/namespace.yaml` turns on Kubernetes' built-in Pod Security Standard `restricted` for the namespace `mlops`:
   pods that could run as root, escalate privileges or keep extra Linux capabilities are refused. `k8s/policy/` holds
   a NetworkPolicy that lets only MLflow reach PostgreSQL. `k8s/metrics-server` installs the metrics server the
@@ -256,7 +258,7 @@ terraform -chdir=terraform/gcs output -json gpu_workflow_variables \
 Run it with **Actions > GPU training (GCP) > Run workflow** or `gh workflow run gpu-train.yml`. The workflow starts the
 VM in the first zone with a free spot T4 and waits. The VM (`gcp/gpu-train.sh`) installs the GPU driver, starts a
 throwaway MLflow server, runs `fetch_data.py`, prepare, train and evaluate in the training image with the GPU attached,
-uploads everything to `gs://<project_id>-training-runs/gpu-train-<run id>/` and deletes itself, also when a step
+uploads everything to `gs://<project_id>-training-runs/gpu-train-<run id>-<attempt>/` and deletes itself, also when a step
 fails. The job summary shows `metrics.json`, and the run's MLflow record includes GPU usage (`system/gpu_*`). The VM's
 output is in Cloud Logging while it runs.
 
@@ -271,7 +273,8 @@ python src/import_gpu_run.py gs://<project_id>-training-runs/gpu-train-<run id>-
 full metric history (with `system/gpu_*`), datasets, `eval/*` artifacts, the VM's `train.log`, `nvidia-smi.txt` and
 `metrics.json` under `gpu_vm/`, and the logged model. It registers the model as a new version of `toxicity`, tagged
 `gpu_train.source`, but does not move `@champion`. Promote it with `src/promote.py <version>` like any other version.
-Running it again for the same folder does nothing (the run is found by its `gpu_train.source_run_id` tag).
+Running it again for the same folder does nothing (the run is found by its `gpu_train.source_run_id` tag). If an import
+broke halfway, delete the half-made run in the MLflow UI first: it carries the tag and counts as imported.
 
 ## 11. Training as a Kubernetes Job
 
@@ -439,7 +442,8 @@ If `kubectl apply` prints `deployment.apps/api unchanged` (same image, only the 
 **Red run** (a model below the gate does not pass): set `gate.min_f1: 0.70` in `params.yaml` on a branch, push it and
 open a pull request (CI retrains itself, a local `dvc repro` is not needed). The `pipeline` job fails at the quality
 gate (test F1 0.6366 < 0.70). `build`, `publish` and `deploy` are skipped, so no image is pushed and the manifests on
-`main` still point at the last good images. Close the pull request afterwards.
+`main` still point at the last good images. Close the pull request afterwards. Pull request 10 is such a run:
+[run 48377385072](https://github.com/kalbasa28/mlops-marmeladas/actions/runs/48377385072).
 
 **Rollback:**
 
@@ -506,6 +510,33 @@ when it is deployed.
 The retraining is a normal `dvc repro --force`, so the working tree must be committed before it, as in section 7. It
 reads `data/raw`, not the batch, so on unchanged data the new version has the same metrics. Afterwards commit
 `dvc.lock`, `metrics.json` and `models/run_id.txt`, so the repository names the new run.
+
+## Ports
+
+| Address | Service | Used for |
+|---|---|---|
+| `127.0.0.1:5001` | MLflow | UI, tracking and registry (`MLFLOW_TRACKING_URI`) |
+| `127.0.0.1:8000` | Inference API | `/predict`, `/health`, `/metrics`, `/docs` |
+| `127.0.0.1:3030` | Grafana | dashboard "Toxicity API" |
+| `127.0.0.1:9090` | Prometheus | `/alerts` |
+| `127.0.0.1:9093` | Alertmanager | firing alerts |
+
+The NodePort behind each address: [docs/architecture.md](docs/architecture.md#ports).
+
+## Who demos what
+
+| Part of the defense | What is shown | Who |
+|---|---|---|
+| Problem and requirements | the problem and two measured NFRs in `docs/requirements.md` | Nojus (nojusbuc) |
+| Architecture | the diagram in `docs/architecture.md` | Nojus (nojusbuc) |
+| Live path: data and MLflow | `dvc repro`, the run in MLflow, `promote.py` moving `@champion` | Lukas (lukasja111) |
+| Live path: CI/CD | a green run, the red gate run, rollback | Lukas (lukasja111) |
+| Live path: `/predict` and dashboard | `/predict` in the cluster, the load test and the autoscaler, Grafana, an alert | Lukas (lukasja111) |
+| Live path: drift | `simulate_drift.py`, the Evidently report, `src/heal.py` | Lukas (lukasja111) |
+| Governance artefact | `docs/model-card.md` and one traceability row | Rokas (kalbasa28) |
+| GPU training on Google Cloud | the workflow run and the imported run in MLflow | Rokas (kalbasa28) |
+
+Questions and the live edit: each of us answers for their own part and edits one file of another member.
 
 ## Stop and clean up
 

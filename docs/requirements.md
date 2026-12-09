@@ -1,4 +1,4 @@
-# Toxic Comment Detection Pipeline - Requirements v2.7
+# Toxic Comment Detection Pipeline - Requirements v2.8
 
 Date: 2026-12-09 | Authors: kalbasa28, lukasja111, nojusbuc
 
@@ -118,14 +118,14 @@ cluster were measured on 2026-12-06 on the same machine, with images built from 
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-20 | Isolation      | Unit tests need no data, model or MLflow server, so they run on any fresh CI runner | 0 network calls; no DVC pull before `pytest`; tests that need the real data or model skip | The `test` job installs only pip packages and runs `pytest` | Without data or model: 48 passed, 11 skipped (2026-12-09, local) |
+| NFR-20 | Isolation      | Unit tests need no data, model or MLflow server, so they run on any fresh CI runner | 0 network calls; no DVC pull before `pytest`; tests that need the real data or model skip | The `test` job installs only pip packages and runs `pytest` | Without data or model: 51 passed, 11 skipped (CI run 48381353043, 2026-12-09) |
 | NFR-21 | Feedback speed | A broken commit is reported quickly             | `lint` and `test` jobs each <= 3 min  | Job duration on the GitHub Actions run page         | `lint` 8 s, `test` 1 min 38 s (CI run 47677660575) |
 
 ### 3.7 CD and quality gate
 
 | ID     | Category       | Requirement                                     | KPI                                   | How it is checked                                   | Measured |
 |--------|----------------|-------------------------------------------------|---------------------------------------|-----------------------------------------------------|-----------------|
-| NFR-22 | Gate effectiveness | A model below the quality KPIs never gets an image or a manifest update | A gate failure skips `build`, `publish`, `deploy`: 0 images pushed, 0 manifest commits | `python src/gate.py` with `gate.min_f1: 0.70`; the `needs:` chain of the workflow | Locally: `Quality gate FAILED: f1 = 0.6365668861011055 (minimum 0.7)`, exit code 1. No red run was made on GitHub; there `build`, `publish` and `deploy` each wait for the job before them (`needs:`) |
+| NFR-22 | Gate effectiveness | A model below the quality KPIs never gets an image or a manifest update | A gate failure skips `build`, `publish`, `deploy`: 0 images pushed, 0 manifest commits | `python src/gate.py` with `gate.min_f1: 0.70`; the `needs:` chain of the workflow | On GitHub, pull request 10 (`gate.min_f1: 0.70`), run 48377385072: `Quality gate FAILED: f1 = 0.6366232153941651 (minimum 0.7)`, exit code 1; `build`, `publish` and `deploy` were skipped (`build` runs on a green pull request). Locally the same message with f1 = 0.6365668861011055 |
 | NFR-23 | Delivery time  | A good commit is ready to deploy quickly        | Push -> bot pin commit <= 20 min       | Workflow run duration                              | From the merge commit to the bot's pin commit on `main`, four merges of 2026-12-08: 7 min 0 s, 7 min 16 s, 9 min 6 s and 14 min 16 s (CI runs 48114985861, 48128954775, 48132935663, 48157156780) |
 | NFR-24 | Rollback time  | A bad model is taken out of service quickly     | `promote.py <previous>` + `rollout restart` -> `/health` shows the old version in <= 2 min | Timed on the kind cluster | 24 s from the start of `promote.py` until `/health` gives only the old version; no failed call |
 
@@ -170,7 +170,7 @@ cluster were measured on 2026-12-06 on the same machine, with images built from 
 | NFR-17 | `grep -cE "https?://" k8s/train-job.yaml k8s/api.yaml` | | Its output |
 | NFR-19 | `kubectl get job train -n mlops` | | DURATION column |
 | NFR-20, NFR-21 | `pytest` | `lint`, `test` | Actions run page |
-| NFR-22, NFR-23 | A local red gate run; green pushes | `pipeline`, `build`, `deploy` | Gate output; Actions run pages; GHCR tags; bot commits |
+| NFR-22, NFR-23 | A red gate run on a pull request; green pushes | `pipeline`, `build`, `deploy` | Gate output; Actions run pages; GHCR tags; bot commits |
 | NFR-24 | `promote.py` + `kubectl rollout restart` | | `/health` before and after |
 | NFR-26 | `prometheus-rules.yaml`; the fault for each alert | | Alertmanager; Grafana |
 | NFR-27 | `simulate_drift.py`; `src/drift.py`; `tests/test_drift.py` | `test` | `reports/*.html`, `*.json`; MLflow experiment `toxicity-drift`; test results |
@@ -202,3 +202,4 @@ cluster were measured on 2026-12-06 on the same machine, with images built from 
 | 2.5     | 2026-12-07 | nojusbuc | Simplifications: the namespace enforces the Pod Security Standard `restricted` instead of a CEL admission policy (FR-19, NFR-30, measured again; `:latest` images are no longer refused); the `promtool` unit test of the alert rules and its CI step are removed (NFR-26); the API has no `/livez`, its liveness probe uses `/health` (NFR-20 test count). |
 | 2.6     | 2026-12-09 | lukasja111 | After the merge into `main`: NFR-23 measured on four merges; NFR-22 keeps its local red run only. GPU training on a Google Cloud Spot VM, started from GitHub Actions, with its measured cost in `docs/cost-analysis.md` (kalbasa28). The self-healing loop can send a message to `HEAL_WEBHOOK_URL` (FR-20); `tests/test_drift.py` runs the drift report in CI (NFR-27, NFR-28, NFR-20 test count); the measured values name training run `fdd707db`; the requirement files moved to `requirements/`. FR-12, FR-13 and the check of NFR-22 say what CI does today. |
 | 2.7     | 2026-12-09 | kalbasa28 | GPU training runs are copied from the bucket into the team MLflow server with `src/import_gpu_run.py` (run, metric history, logged model, a new version of `toxicity`); tested in CI by `tests/test_import_gpu_run.py`. |
+| 2.8     | 2026-12-09 | lukasja111 | The quality gate has a red run on GitHub (pull request 10 by nojusbuc, run 48377385072), so NFR-22 is measured there and not only locally. The README has a ports table and a table of who demos what; the runbook names an owner for every part. NFR-20 counts 51 unit tests, with the three of the GPU import. |
