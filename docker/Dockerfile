@@ -4,9 +4,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 FROM base AS builder
-COPY requirements-model.txt requirements-train.txt /tmp/
+COPY requirements/model.txt requirements/train.txt /tmp/
 RUN python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir --no-compile -r /tmp/requirements-train.txt
+    && /opt/venv/bin/pip install --no-cache-dir --no-compile -r /tmp/train.txt
 
 FROM base AS runtime
 ARG GIT_COMMIT

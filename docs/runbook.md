@@ -97,8 +97,8 @@ curl 127.0.0.1:8000/health
 **Escalation.** At once, it is critical: the owner of the API. If the model is the cause, the owner of the model too.
 
 **How it was tested.** It was not fired on the cluster. The API gave no 5xx answer in any test, also not with the
-pods cut to a tenth of a CPU core. Its expression has the same form as the dashboard panel "Share of 5xx answers",
-which shows 0 during normal traffic.
+pods cut to a tenth of a CPU core. It reads the same recording rule as the dashboard panel "Share of 5xx answers"
+(`toxicity:error_share:rate2m`), which shows 0 during normal traffic.
 
 ### ToxicityPredictionShift
 
@@ -120,7 +120,8 @@ python src/drift.py --current reports/batch.parquet --name incident
 **Mitigation.**
 
 - A new model: roll it back, see [Rollback](#rollback).
-- Drift: retrain and let a person approve the result.
+- Drift: retrain and let a person approve the result. The retraining reads `data/raw`, not the batch: on unchanged
+  data it gives a model with the same metrics, so new labelled comments have to be added there first.
 
 ```bash
 python src/heal.py check --batch reports/batch.parquet --incident <incident id>
@@ -208,8 +209,10 @@ What to do:
 ### Drift
 
 The same path as `ToxicityPredictionShift`: drift report, `src/heal.py check`, a person approves. Every step is one
-line in `reports/heal-audit.jsonl`. In the test the retrained version waited for approval 76 s after `check` started,
-and `approve` had it serving 23 s later. What each ending of `check` means is in README section 15.
+line in `reports/heal-audit.jsonl`. With `HEAL_WEBHOOK_URL` set the loop also sends a message to the team chat when a
+retrain is blocked or fails, when the gate rejects the model, when a version waits for approval and when it is
+deployed. In the test the retrained version waited for approval 76 s after `check` started, and `approve` had it
+serving 23 s later. What each ending of `check` means is in README section 15.
 
 ### MLflow or the database restarts
 
@@ -247,4 +250,4 @@ For about a second after `rollout status` returns, an old pod can still answer.
 |------|-------|
 | API and cluster | |
 | Model and data | |
-| CI/CD | |
+| CI/CD | kalbasa28 |

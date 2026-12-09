@@ -9,10 +9,11 @@ PROCESSED = Path(__file__).resolve().parents[1] / "data/processed"
 
 
 def frame(rows: int = 1000) -> pd.DataFrame:
+    toxic_every = 10
     return pd.DataFrame(
         {
             "text": [f"comment number {i}" for i in range(rows)],
-            "target": [int(i % 10 == 0) for i in range(rows)],
+            "target": [int(i % toxic_every == 0) for i in range(rows)],
         }
     )
 
@@ -25,8 +26,9 @@ def change(column: str, value) -> pd.DataFrame:
 
 
 def test_good_frame_passes_every_check():
+    minimum_checks = 10
     assert failed({"train": frame()}) == []
-    assert len(checks(frame())) >= 10
+    assert len(checks(frame())) >= minimum_checks
 
 
 @pytest.mark.parametrize(

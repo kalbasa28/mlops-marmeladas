@@ -14,12 +14,15 @@ in [architecture.md](architecture.md). Impact and likelihood are rated low (L), 
 | Container images | They are the code that runs in the cluster |
 | Comment text in requests | A comment can name a person |
 | CI secrets | The registry token of a workflow run |
+| Google Cloud project | It holds the DVC bucket, and paid machines can be started in it |
 
 ## Where trust changes
 
 - Client to API: the NodePort `127.0.0.1:8000`. Anything can arrive in a request body.
 - Developer machine to cluster: `kubectl` and the MLflow port `127.0.0.1:5001`. No login on either.
 - GitHub to registry: CI builds and pushes the images.
+- GitHub to Google Cloud: the GPU training workflow logs in without a stored key (Workload Identity Federation) and
+  starts a VM.
 - Internet to cluster: the Job downloads the data from Hugging Face, the node pulls images.
 
 ## Threats
@@ -33,9 +36,10 @@ in [architecture.md](architecture.md). Impact and likelihood are rated low (L), 
 | T5 | Registry | Someone points `@champion` at a bad model | Served model | H | L | `promote.py` checks the gate and records who approved; the API pins the version at start and shows it in `/health`; the alert on the predicted toxic share | MLflow itself has no login: whoever reaches port 5001 can move the alias without `promote.py`. The port is bound to `127.0.0.1` only |
 | T6 | Model attacks | A writer hides an insult from the model with misspellings | Model quality | M | H | A person still reads the queue, the model only orders it; the share of comments predicted toxic is monitored | Measured on the cluster: "You are a stupid idiot." scores 1.00, "You are a stup1d id1ot." scores 0.71 and is not flagged. No training against this |
 | T7 | Model attacks | Very large or very many requests take the API down | Availability | M | M | At most 64 comments of 10,000 characters per request, else 422; CPU and memory limits; 2 to 6 replicas; the latency alert | No rate limit and no login on `/predict` |
-| T8 | Data and privacy | Comment text ends up in logs, metrics or reports | Comment text | M | L | The API keeps only lengths, probabilities and labels; a test checks that no text reaches metrics or logs; drift reports hold derived columns only | What the calling site does with its own copy |
+| T8 | Data and privacy | Comment text ends up in logs, metrics or reports | Comment text | M | L | The API keeps only lengths, probabilities and labels; a test checks that no text reaches metrics or logs, another that the saved drift reports hold none; drift reports are built from derived columns only | What the calling site does with its own copy |
 | T9 | Fairness | Comments that name an identity are flagged more often | Commenters | M | H | The gate caps the false positive rate on such comments at 0.35 (measured 0.18, against 0.04 on all non-toxic comments); a person decides | Measured on the cluster: "I am a gay man and I liked this article." scores 0.95 and is flagged |
 | T10 | CI/CD | A workflow run publishes or pins code nobody reviewed | Images, `main` | H | L | Minimal `permissions` per job, `persist-credentials: false`, images are pushed and pinned only from `main`, CI holds no cloud key | `main` has no branch protection, so a direct push needs no review |
+| T11 | CI/CD | A workflow run starts machines in the Google Cloud project that nobody asked for | Google Cloud project | M | L | No key is stored: the login accepts only tokens of this repository; the workflow's account `gpu-launcher` can run VMs as `gpu-trainer` and as no other account; `gpu-trainer` can read and write the runs bucket, write logs and delete VMs named `gpu-train-*`, nothing else; the VM is a Spot VM that deletes itself and is deleted after 2 hours at the latest | The login accepts a run of any workflow on any branch of the repository, so everyone with write access can start VMs; `gpu-launcher` is instance admin for the whole project, not only for the `gpu-train` template; the workflow's input can name any image to run on the VM |
 
 ## Security requirements and the threats they answer
 

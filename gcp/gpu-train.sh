@@ -35,7 +35,7 @@ mount --bind /var/lib/nvidia /var/lib/nvidia
 mount -o remount,exec /var/lib/nvidia
 /var/lib/nvidia/bin/nvidia-smi | tee "$OUT/nvidia-smi.txt"
 
-# Run-local MLflow: the team server lives in the kind cluster and is not reachable from GCP
+# Local cluster temporary variant
 docker run -d --name mlflow --network host -v "$OUT:/out" "$MLFLOW_IMAGE" \
   mlflow server --host 127.0.0.1 --port 5000 \
   --backend-store-uri sqlite:////out/mlflow.db --artifacts-destination /out/artifacts

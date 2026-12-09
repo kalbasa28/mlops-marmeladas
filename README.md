@@ -22,6 +22,8 @@ pip install -r requirements.txt
 
 Activate the venv (`source .venv/bin/activate`) in every new terminal before running `dvc` or `python`.
 
+With Nix, run `nix-shell` first: `shell.nix` brings Python 3.14, kind, kubectl, Helm and Trivy.
+
 ## 2. Get the raw data
 
 The pipeline never downloads data itself (NFR-05). Put the four parquet files of the Hugging Face dataset
@@ -181,7 +183,7 @@ them as `sha-<commit>`. Never `latest`. Before any of that it runs lint, unit te
 (section 13). Run the lint and test checks locally:
 
 ```bash
-pip install -r requirements.txt -r requirements-api.txt -r requirements-dev.txt
+pip install -r requirements.txt -r requirements/api.txt -r requirements/dev.txt
 ruff check . && ruff format --check .   # `ruff format .` fixes formatting
 pytest
 ```
@@ -473,7 +475,6 @@ deploys on its own: a person approves the new version in a second step.
 Build a shifted batch and check it:
 
 ```bash
-pip install -r requirements-drift.txt
 python simulate_drift.py
 python src/heal.py check --batch reports/batch.parquet
 ```
@@ -493,9 +494,13 @@ python src/heal.py approve --approved-by <your name>
 ```
 
 This checks the gate again, records the approval, moves `@champion` and restarts the API. Every step is one JSON line
-in `reports/heal-audit.jsonl`. The retraining is a normal `dvc repro --force`, so the working tree must be committed
-before it, as in section 7. Afterwards commit `dvc.lock`, `metrics.json` and `models/run_id.txt`, so the repository
-names the new run.
+in `reports/heal-audit.jsonl`. With `HEAL_WEBHOOK_URL` set to a chat webhook address, the loop also sends a message
+when a retrain is blocked or fails, when the retrained model is below the gate, when a version waits for approval and
+when it is deployed.
+
+The retraining is a normal `dvc repro --force`, so the working tree must be committed before it, as in section 7. It
+reads `data/raw`, not the batch, so on unchanged data the new version has the same metrics. Afterwards commit
+`dvc.lock`, `metrics.json` and `models/run_id.txt`, so the repository names the new run.
 
 ## Stop and clean up
 

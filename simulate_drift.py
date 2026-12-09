@@ -19,7 +19,6 @@ def shifted(test: pd.DataFrame, rows: int, seed: int) -> pd.DataFrame:
     return batch
 
 
-# Repeated sending to /predict
 def send(url: str, texts: list[str], seconds: int) -> int:
     sent, deadline = 0, time.time() + seconds
     while time.time() < deadline:
@@ -37,12 +36,12 @@ def send(url: str, texts: list[str], seconds: int) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build a shifted batch of comments and optionally send it to the API.")
+    parser = argparse.ArgumentParser(description="Build a shifted batch of comments.")
     parser.add_argument("--rows", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=133707331)
     parser.add_argument("--plain", action="store_true", help="an unchanged sample of the test split, for comparison")
     parser.add_argument("--out", default="reports/batch.parquet")
-    parser.add_argument("--url", help="also send the batch to this API, e.g. http://127.0.0.1:8000")
+    parser.add_argument("--url", help="send the batch to an API, e.g. http://127.0.0.1:8000")
     parser.add_argument("--seconds", type=int, default=420)
     args = parser.parse_args()
 

@@ -20,8 +20,8 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
 Line endings: `.gitattributes` checks text files out with LF, and the pipeline writes its outputs with LF, so the
-md5 hashes in `dvc.lock` are the same on Windows and macOS. DVC rewrites `dvc.lock` and `*.dvc` with CRLF on Windows;
-Git shows a warning but stores them with LF, so this is not a real change.
+md5 hashes in `dvc.lock` are the same on Windows, macOS and Linux. DVC rewrites `dvc.lock` and `*.dvc` with CRLF on
+Windows; Git shows a warning but stores them with LF, so this is not a real change.
 
 ## 1. Clone and create the Python environment
 
@@ -100,14 +100,23 @@ docker run --rm --network kind `
 Lint and tests (PowerShell 5.1 has no `&&`):
 
 ```powershell
-pip install -r requirements.txt -r requirements-api.txt -r requirements-dev.txt
+pip install -r requirements.txt -r requirements/api.txt -r requirements/dev.txt
 ruff check .; if ($?) { ruff format --check . }
 pytest
 ```
 
 ## 10. DVC remote on Google Cloud Storage (Terraform)
 
-The README commands work unchanged in PowerShell, `cd ../..` and `"$(terraform ... output -raw dvc_remote_url)"` included.
+The bucket commands work unchanged in PowerShell, `cd ../..` and `"$(terraform ... output -raw dvc_remote_url)"` included.
+
+GPU training, the workflow's settings as repository variables:
+
+```powershell
+$vars = terraform -chdir=terraform/gcs output -json gpu_workflow_variables | Out-String | ConvertFrom-Json
+$vars.PSObject.Properties | ForEach-Object { gh variable set $_.Name --body $_.Value }
+```
+
+To browse a run in MLflow locally, type the `mlflow server` command on one line: PowerShell has no `\` at the end of a line.
 
 ## 11. Training as a Kubernetes Job
 
